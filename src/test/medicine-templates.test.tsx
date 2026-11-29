@@ -48,7 +48,7 @@ function openAddForm(managed: boolean) {
 
 it("fills all ten medicine templates without changing stock or submitting the form", () => {
   const form = openAddForm(false);
-  const templates = form.getByRole("group", { name: "ตัวอย่างยาสำหรับกรอกฟอร์ม" });
+  const templates = form.getByRole("group", { name: "ยาที่มักจ่ายให้ผู้สูงอายุ" });
   expect(within(templates).getAllByRole("button")).toHaveLength(10);
   const stock = form.getByRole("spinbutton", { name: "จำนวนเม็ดคงเหลือ" });
   fireEvent.change(stock, { target: { value: "17" } });

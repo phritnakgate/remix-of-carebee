@@ -379,10 +379,13 @@ function MedicinesPage() {
                       );
                     })}
                   </div>
-                  <p id="medicine-template-hint" className="mt-2 text-sm text-muted-foreground">
+                  <p
+                    id="medicine-template-hint"
+                    className="mt-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm font-medium text-red-800 dark:border-red-900 dark:bg-red-950 dark:text-red-200"
+                  >
                     {t("medicineTemplateHint")}
                   </p>
-                  <p role="status" className="empty:hidden mt-1 text-sm font-medium">
+                  <p role="status" className="mt-1 text-sm font-semibold text-red-800 empty:hidden dark:text-red-200">
                     {selectedTemplate?.note && t(selectedTemplate.note)}
                   </p>
                 </fieldset>
