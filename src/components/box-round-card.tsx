@@ -119,9 +119,11 @@ export function BoxRoundCard({
   });
   const status = allTaken
     ? "taken"
-    : doses.some((dose) => dose.status === "missed")
-      ? "missed"
-      : "pending";
+    : doses.some((dose) => dose.status === "partial")
+      ? "partial"
+      : doses.some((dose) => dose.status === "missed")
+        ? "missed"
+        : "pending";
   const connected = connections[device.id]?.state === "connected";
   const recipeChanged =
     currentRefill?.date === date && currentRefill.medicineKey !== refillMedicineKey(doses);

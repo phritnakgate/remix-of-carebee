@@ -15,7 +15,7 @@ const schedule = (medicineId: string, days = [1, 3], notify = true) =>
     notify,
   }) as Schedule;
 
-it("sums each scheduled medicine's strength in grams times the pills per dose", () => {
+it("keeps label strength separate from measured whole-pill mass and accepts a measured override", () => {
   const medicines = [
     medicine("a", "500 mg", 2),
     medicine("b", "0.25 กรัม", 1),
@@ -32,8 +32,8 @@ it("sums each scheduled medicine's strength in grams times the pills per dose", 
     schedule("other-box"),
   ];
   const [channel] = rtcChannels(medicines, rows, boxId, "2026-11-26");
-  expect(channel).toEqual({ compartment: 1, time: "07:30", days: [1, 3], expectedDoseG: 1.7505 });
-  expect(rtcMqttPayload(channel!, null).expectedDoseG).toBe(1.7505);
+  expect(channel).toEqual({ compartment: 1, time: "07:30", days: [1, 3] });
+  expect(rtcMqttPayload(channel!, null)).not.toHaveProperty("expectedDoseG");
   expect(rtcMqttPayload(channel!, 2.35).expectedDoseG).toBe(2.35);
 });
 
@@ -52,5 +52,7 @@ it("omits an automatic weight when units are ambiguous or enabled days have diff
   );
   expect(rtcMqttPayload(ambiguous!)).not.toHaveProperty("expectedDoseG");
   expect(rtcMqttPayload(differentDays!)).not.toHaveProperty("expectedDoseG");
-  expect(rtcMqttPayload({ ...differentDays!, time: null }, 1.5)).not.toHaveProperty("expectedDoseG");
+  expect(rtcMqttPayload({ ...differentDays!, time: null }, 1.5)).not.toHaveProperty(
+    "expectedDoseG",
+  );
 });

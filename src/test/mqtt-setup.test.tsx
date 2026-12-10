@@ -501,7 +501,7 @@ it("restores the connection when reopening CareBee until the user disconnects", 
 it("publishes a decimal dose weight and acknowledges a saved partial intake", async () => {
   const socket = fixture();
   vi.mocked(getRtcSchedule).mockResolvedValue({
-    deviceId, timezone: "Asia/Bangkok", revision: "weighted",
+    deviceId, timezone: "Asia/Bangkok", revision: "weighted", commands: [],
     channels: [{ compartment: 1, time: "07:30", days: [0, 1, 2, 3, 4, 5, 6] }],
   });
   render(<MqttSessionProvider userId="owner">{setupPage()}</MqttSessionProvider>);
@@ -527,12 +527,13 @@ it("publishes a decimal dose weight and acknowledges a saved partial intake", as
   });
 });
 
-it("uses the calculated dose weight by default and republishes when it changes", async () => {
+it("uses a provided dose weight and republishes when it changes", async () => {
   const socket = fixture();
   const config = (expectedDoseG: number) => ({
     deviceId,
     timezone: "Asia/Bangkok",
     revision: "same-timing",
+    commands: [],
     channels: [{ compartment: 1, time: "07:30", days: [1, 3], expectedDoseG }],
   });
   rtcConfig.data = config(1.75);

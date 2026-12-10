@@ -682,6 +682,7 @@ void callback(char* topic, byte* payload, unsigned int length) {
     return;
   }
   if (doc["type"] == "intake_ack") {
+    if (doc["outcome"] == "partial") return;
     JsonDocument queue;
     if (deserializeJson(queue, pending) || !queue.size()) return;
     if (queue[0]["compartment"].as<int>() != doc["compartment"].as<int>() ||
