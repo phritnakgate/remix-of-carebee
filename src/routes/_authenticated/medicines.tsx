@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Pencil, Pill, Plus, Trash2 } from "lucide-react";
+import { AlertTriangle, Check, Pencil, Pill, Plus, Trash2 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
 
@@ -56,8 +56,34 @@ export const Route = createFileRoute("/_authenticated/medicines")({
 const FOODS: FoodInstruction[] = ["before_food", "after_food", "with_food", "any"];
 const LOW_STOCK_DAYS = 3;
 
+interface MedicineTemplate {
+  name: string;
+  strength: string;
+  rounds: BoxSlot[];
+  note?: DictKey;
+}
+
+const MEDICINE_TEMPLATES: MedicineTemplate[] = [
+  { name: "Manidipine", strength: "20 mg", rounds: ["morning_after"] },
+  { name: "Metformin", strength: "500 mg", rounds: ["morning_after"] },
+  { name: "Simvastatin", strength: "20 mg", rounds: ["evening_after"] },
+  { name: "Aspirin", strength: "81 mg", rounds: ["morning_after"] },
+  {
+    name: "Paracetamol",
+    strength: "500 mg",
+    rounds: ["morning_after", "afternoon_after", "evening_after"],
+    note: "paracetamolTemplateNote",
+  },
+  { name: "Calcium carbonate", strength: "600 mg", rounds: ["morning_after", "evening_after"] },
+  { name: "Pyridostigmine", strength: "60 mg", rounds: ["evening_after"] },
+  { name: "Losartan", strength: "50 mg", rounds: [], note: "losartanTemplateNote" },
+  { name: "Omeprazole", strength: "20 mg", rounds: ["morning_before"], note: "omeprazoleTemplateNote" },
+  { name: "Sertraline", strength: "50 mg", rounds: ["morning_after"] },
+];
+
 interface FormState {
   id?: string;
+  template?: MedicineTemplate;
   name: string;
   dosage: string;
   quantity: number;
@@ -99,11 +125,34 @@ function MedicinesPage() {
   const [form, setForm] = useState<FormState | null>(null);
   const [saving, setSaving] = useState(false);
   const [toDelete, setToDelete] = useState<Medicine | null>(null);
+  const selectedTemplate = form?.template && form.name === form.template.name ? form.template : undefined;
 
   const schedulesFor = (id: string) => (scheds.data ?? []).filter((s) => s.medicine_id === id && !s.ends_on);
   function channelTime(boxId: string, slot: BoxSlot) {
     const medicineIds = new Set((meds.data ?? []).filter((m) => m.device_id === boxId && m.active).map((m) => m.id));
     return (scheds.data ?? []).find((s) => medicineIds.has(s.medicine_id) && s.box_slot === slot && !s.ends_on)?.dose_time.slice(0, 5);
+  }
+
+  function applyTemplate(template: MedicineTemplate) {
+    setForm((current) => {
+      if (!current || current.id) return current;
+      const [firstRound] = template.rounds;
+      const previousNote = current.template?.note ? t(current.template.note) : "";
+      return {
+        ...current,
+        template,
+        name: template.name,
+        dosage: template.strength,
+        pills_per_dose: 1,
+        food_instruction: firstRound ? BOX_ROUNDS[firstRound].food : "any",
+        slots: firstRound ? template.rounds.map((round) => BOX_ROUNDS[round].slot) : ["morning"],
+        rounds: Object.fromEntries(template.rounds.map((round) => [
+          round, channelTime(current.boxId, round) ?? BOX_ROUNDS[round].time,
+        ])),
+        notes: template.note ? t(template.note) : current.notes === previousNote ? "" : current.notes,
+        active: false,
+      };
+    });
   }
 
   function openEdit(m: Medicine) {
@@ -291,7 +340,7 @@ function MedicinesPage() {
       )}
 
       <Dialog open={!!form} onOpenChange={(o) => !o && setForm(null)}>
-        <DialogContent className="sm:max-w-xl">
+        <DialogContent className="sm:max-w-xl" aria-describedby={form?.id ? undefined : "medicine-template-hint"}>
           <DialogHeader>
             <DialogTitle className="text-2xl">{form?.id ? t("editMedicine") : t("addMedicine")}</DialogTitle>
           </DialogHeader>
@@ -306,6 +355,41 @@ function MedicinesPage() {
               <Field label={t("name")} id="name">
                 <Input id="name" required maxLength={80} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="h-11 text-base" />
               </Field>
+              {!form.id && (
+                <fieldset aria-describedby="medicine-template-hint">
+                  <legend className="mb-1.5 text-sm font-semibold">{t("medicineTemplates")}</legend>
+                  <div className="flex flex-wrap gap-1.5">
+                    {MEDICINE_TEMPLATES.map((template) => {
+                      const selected = selectedTemplate === template;
+                      return (
+                        <Button
+                          key={template.name}
+                          type="button"
+                          variant="outline"
+                          aria-pressed={selected}
+                          onClick={() => applyTemplate(template)}
+                          className={cn(
+                            "h-auto min-h-11 gap-1.5 whitespace-normal rounded-full px-3 py-1.5 text-left",
+                            selected && "border-primary bg-primary-soft text-accent-foreground",
+                          )}
+                        >
+                          {template.name} {template.strength}
+                          {selected && <Check aria-hidden />}
+                        </Button>
+                      );
+                    })}
+                  </div>
+                  <p
+                    id="medicine-template-hint"
+                    className="mt-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm font-medium text-red-800 dark:border-red-900 dark:bg-red-950 dark:text-red-200"
+                  >
+                    {t("medicineTemplateHint")}
+                  </p>
+                  <p role="status" className="mt-1 text-sm font-semibold text-red-800 empty:hidden dark:text-red-200">
+                    {selectedTemplate?.note && t(selectedTemplate.note)}
+                  </p>
+                </fieldset>
+              )}
               <div className="grid grid-cols-2 gap-2.5">
                 <Field label={t("dosage")} id="dosage">
                   <Input id="dosage" maxLength={40} placeholder={t("dosagePlaceholder")} value={form.dosage} onChange={(e) => setForm({ ...form, dosage: e.target.value })} className="h-11 text-base" />
@@ -411,7 +495,7 @@ function MedicinesPage() {
                         form.food_instruction === f ? "border-taken bg-taken-soft text-taken-foreground" : "border-border text-muted-foreground",
                       )}
                     >
-                      {t(`food_${f}` as DictKey)}
+                      {t(f === "any" && selectedTemplate?.rounds.length === 0 ? "foodAsPrescribed" : `food_${f}`)}
                     </button>
                   ))}
                 </div>

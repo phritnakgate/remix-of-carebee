@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { toast } from "sonner";
 
@@ -16,6 +17,8 @@ import {
   type MqttSettings,
 } from "@/lib/mqtt";
 import { readMqttSettings, useMqttSession } from "@/lib/mqtt-session";
+import { getRtcSchedule } from "@/lib/rtc.functions";
+import { RTC_CHANNELS } from "@/lib/rtc";
 import { cn } from "@/lib/utils";
 
 const states = {
@@ -39,6 +42,14 @@ const states = {
 export function MqttSetup({ deviceId, ownerId }: { deviceId: string; ownerId: string }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
+  const { data: rtcConfig } = useQuery({
+    queryKey: ["rtc-config", deviceId],
+    queryFn: () => getRtcSchedule({ data: { deviceId } }),
+    enabled: open,
+    staleTime: 5_000,
+    refetchInterval: open ? 5_000 : false,
+    retry: false,
+  });
   const [draft, setDraft] = useState(() => ({
     ...(readMqttSettings(deviceId) ?? mqttDefaults),
     rtc: true,
@@ -185,6 +196,35 @@ export function MqttSetup({ deviceId, ownerId }: { deviceId: string; ownerId: st
               <code className="block break-all text-xs text-muted-foreground">
                 {boxTopic(settings.scheduleTopic.trim(), deviceId)}
               </code>
+            </div>
+          </div>
+          <div className="space-y-2">
+            <p className="text-sm font-semibold">{t("mqttDoseWeights")}</p>
+            <p className="text-sm text-muted-foreground">{t("mqttDoseWeightsHint")}</p>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+              {RTC_CHANNELS.map((compartment) => (
+                <div key={compartment}>
+                  <Label htmlFor={field(`dose-weight-${compartment}`)}>{t("compartment")} {compartment}</Label>
+                  <Input
+                    id={field(`dose-weight-${compartment}`)}
+                    type="number"
+                    step="any"
+                    min={0.001}
+                    max={10000}
+                    placeholder={rtcConfig?.channels.find((channel) => channel.compartment === compartment)?.expectedDoseG?.toString()}
+                    value={settings.compartmentWeightsG?.[compartment - 1] ?? ""}
+                    onChange={(event) => {
+                      const value = event.currentTarget.valueAsNumber;
+                      patch({
+                        compartmentWeightsG: RTC_CHANNELS.map((number) =>
+                          number === compartment ? (Number.isFinite(value) ? value : null) :
+                            settings.compartmentWeightsG?.[number - 1] ?? null,
+                        ),
+                      });
+                    }}
+                  />
+                </div>
+              ))}
             </div>
           </div>
         </fieldset>
