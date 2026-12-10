@@ -10,6 +10,8 @@ import {
   boxCommandAckSchema,
   boxControls,
   refillMedicineKey,
+  boxTestResultSchema,
+  recordBoxTestResult,
 } from "./box-control";
 import {
   defaultSensorTemplate,
@@ -102,6 +104,25 @@ export async function receiveMqttStatus(
     payload &&
     typeof payload === "object" &&
     "type" in payload &&
+    payload.type === "box_test_result"
+  ) {
+    const report = boxTestResultSchema.safeParse(payload);
+    if (!report.success || report.data.deviceId !== auth.device.id)
+      return json({ error: "Invalid test result" }, 400);
+    let matched = false;
+    const result = await applyStatus(auth, (previous) => {
+      const next = recordBoxTestResult(previous, report.data);
+      matched = next !== null;
+      return { status: (next ?? previous) as Json, event: null };
+    });
+    // Acknowledge obsolete, authenticated test reports so the ESP's durable
+    // queue can drain after a new test replaces one that finished offline.
+    return result.ok && !matched ? json({ ignored: true }) : result;
+  }
+  if (
+    payload &&
+    typeof payload === "object" &&
+    "type" in payload &&
     payload.type === "box_command_ack"
   ) {
     const ack = boxCommandAckSchema.safeParse(payload);
@@ -124,22 +145,36 @@ export async function receiveMqttStatus(
     const { acknowledgeRtcChannel } = await import("./rtc-ack.server");
     return acknowledgeRtcChannel(auth, payload);
   }
-  if (payload && typeof payload === "object" && "type" in payload && payload.type === "intake_partial") {
+  if (
+    payload &&
+    typeof payload === "object" &&
+    "type" in payload &&
+    payload.type === "intake_partial"
+  ) {
     const parsed = partialIntakeSchema.safeParse(payload);
     if (!parsed.success) return json({ error: "Invalid partial intake report" }, 400);
     const report = parsed.data;
     if (report.deviceId !== auth.device.id)
       return json({ error: "Device ID does not match the key" }, 403);
-    const digest = await hashDeviceKey(`intake_partial:${report.deviceId}:${report.compartment}:${report.scheduledDate}`);
+    const digest = await hashDeviceKey(
+      `intake_partial:${report.deviceId}:${report.compartment}:${report.scheduledDate}`,
+    );
     const id = `${digest.slice(0, 8)}-${digest.slice(8, 12)}-${digest.slice(12, 16)}-${digest.slice(16, 20)}-${digest.slice(20, 32)}`;
-    const { error } = await auth.admin.from("device_events").upsert({
-      id,
-      device_id: auth.device.id,
-      owner_id: auth.device.owner_id,
-      event_type: "intake_partial",
-      source: "real",
-      payload: { compartment: report.compartment, scheduledDate: report.scheduledDate, removedWeightG: report.removedWeightG },
-    }, { onConflict: "id", ignoreDuplicates: true });
+    const { error } = await auth.admin.from("device_events").upsert(
+      {
+        id,
+        device_id: auth.device.id,
+        owner_id: auth.device.owner_id,
+        event_type: "intake_partial",
+        source: "real",
+        payload: {
+          compartment: report.compartment,
+          scheduledDate: report.scheduledDate,
+          removedWeightG: report.removedWeightG,
+        },
+      },
+      { onConflict: "id", ignoreDuplicates: true },
+    );
     if (error) return json({ error: "Could not save partial intake" }, 500);
     return applyStatus(auth, (previous) => ({ status: { ...previous }, event: null }));
   }
@@ -154,6 +189,7 @@ export async function receiveMqttStatus(
       if (
         refill &&
         (refill.stage !== "ready" ||
+          refill.testOnly ||
           !refill.automatic ||
           refill.date !== date ||
           refill.id !== report.refillId)

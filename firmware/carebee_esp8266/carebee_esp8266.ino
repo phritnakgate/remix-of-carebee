@@ -32,7 +32,7 @@ const int MQTT_PORT = 1883;
 #define CALIBRATION_MODE 0
 // 1: unplug buzzer from TX and open Serial Monitor at 115200. IR stays on RX.
 // 0: disable RTC logging and free TX for the buzzer.
-#define RTC_SERIAL_LOG 0
+#define RTC_SERIAL_LOG 1
 const int HX_DT[6] = {16, 5, 4, 14, 12, 13};
 const int HX_SCK = 15;
 const float LOAD_CELL_CAPACITY_G = 200.0f;
@@ -138,6 +138,9 @@ struct ScaleState {
   String refillDate;
   bool refillReady = false;
   bool automaticPickup = false;
+  bool testOnly = false;
+  bool testCompleted = false;
+  int testMinute = -1;
   float stableGrams = NAN;
   float latestRaw = NAN;
   float lastSpread = NAN;
@@ -278,6 +281,14 @@ String today() {
   return String(text);
 }
 
+int minuteOfDay(const String& text) {
+  if (text.length() != 5 || text[2] != ':' ||
+      !isDigit(text[0]) || !isDigit(text[1]) || !isDigit(text[3]) || !isDigit(text[4])) return -1;
+  const int hour = text.substring(0, 2).toInt();
+  const int minute = text.substring(3).toInt();
+  return hour <= 23 && minute <= 59 ? hour * 60 + minute : -1;
+}
+
 void printRtcStatus() {
   if (!rtcPresent) {
     Serial.println("[RTC] DS3231 not detected (SDA D3, SCL D4)");
@@ -413,7 +424,13 @@ bool reportReading(int compartment, float weight, bool isTake) {
   String text;
   serializeJson(doc, text);
   if (!isTake) return client.connected() && client.publish(inputTopic.c_str(), text.c_str(), false);
-  if (!active[index] || taken[index] == date) return false;
+  auto& scale = scaleState[index];
+  if (!active[index] || (!scale.testOnly && taken[index] == date) ||
+      (scale.testOnly && scale.testCompleted)) return false;
+  if (scale.testOnly) {
+    doc.remove("isTake");
+    doc["type"] = "box_test_result";
+  }
   JsonDocument queue;
   if (deserializeJson(queue, pending) || queue.size() >= 32) return false;
   doc.remove("device_key"); // Attach the current credential only at transmission.
@@ -422,9 +439,21 @@ bool reportReading(int compartment, float weight, bool isTake) {
   serializeJson(queue, text);
   if (!prefs.putString("pending", text)) return false;
   pending = text;
-  logOutput.printf("[TAKE] ch=%d queued date=%s\n", compartment, date.c_str());
-  taken[index] = date;
-  prefs.putString(("taken" + String(index)).c_str(), taken[index]);
+  logOutput.printf("[%s] ch=%d queued date=%s\n", scale.testOnly ? "TEST" : "TAKE", compartment, date.c_str());
+  if (scale.testOnly) {
+    JsonDocument record;
+    const String key = "control" + String(index);
+    deserializeJson(record, prefs.getString(key.c_str(), "{}"));
+    record["refill"]["testCompleted"] = true;
+    String saved;
+    serializeJson(record, saved);
+    if (prefs.putString(key.c_str(), saved) != saved.length()) return false;
+    scale.testCompleted = true;
+    logOutput.printf("[TEST] ch=%d pickup complete; no clinical intake sent\n", compartment);
+  } else {
+    taken[index] = date;
+    prefs.putString(("taken" + String(index)).c_str(), taken[index]);
+  }
   active[index] = false;
   lastRetry = 0;
   return true;
@@ -495,6 +524,9 @@ void finishWebCapture(int i, float mean, float rawSpread, const char* failure = 
     refill["date"] = webCaptureCommand["scheduledDate"];
     refill["ready"] = !emptyCapture;
     refill["automatic"] = automatic;
+    refill["testOnly"] = webCaptureCommand["testOnly"] | false;
+    refill["testCompleted"] = false;
+    refill["testMinute"] = minuteOfDay(webCaptureCommand["testTime"].as<String>());
     refill["zeroBits"] = encodePickupFloat(scale.calibration.zero);
     refill["countsBits"] = encodePickupFloat(scale.calibration.countsPerGram);
     refill["emptyBits"] = encodePickupFloat(emptyCapture ? grams : scale.emptyGrams);
@@ -512,6 +544,9 @@ void finishWebCapture(int i, float mean, float rawSpread, const char* failure = 
     scale.refillDate = webCaptureCommand["scheduledDate"].as<String>();
     scale.refillReady = !emptyCapture;
     scale.automaticPickup = automatic;
+    scale.testOnly = webCaptureCommand["testOnly"] | false;
+    scale.testCompleted = false;
+    scale.testMinute = minuteOfDay(webCaptureCommand["testTime"].as<String>());
     scale.emptyTolerance = tolerance;
     scale.calibration.pickupGrams = minimumDrop;
     scale.grams = grams;
@@ -525,9 +560,15 @@ void finishWebCapture(int i, float mean, float rawSpread, const char* failure = 
     } else {
       scale.baseline = grams;
       saveReminderBaseline(i, scale.refillDate);
-      if (clockValid && scale.refillDate == today() && taken[i] != today() && times[i] >= 0) {
+      if (scale.testOnly) {
+        fired[i] = "test-wait";
+        prefs.putString(("fired" + String(i)).c_str(), fired[i]);
+      }
+      const int alarmMinute = scale.testOnly ? scale.testMinute : times[i];
+      if (clockValid && scale.refillDate == today() && (scale.testOnly || taken[i] != today()) && alarmMinute >= 0) {
         const DateTime now = rtc.now();
-        if (now.hour() * 60 + now.minute() >= times[i] && (days[i] & (1 << now.dayOfTheWeek()))) {
+        if (now.hour() * 60 + now.minute() >= alarmMinute &&
+            (scale.testOnly || (days[i] & (1 << now.dayOfTheWeek())))) {
           fired[i] = today();
           prefs.putString(("fired" + String(i)).c_str(), fired[i]);
           active[i] = true;
@@ -552,6 +593,9 @@ void restoreWebRefills() {
     scale.refillDate = refill["date"].as<String>();
     scale.refillReady = false;
     scale.automaticPickup = false;
+    scale.testOnly = refill["testOnly"] | false;
+    scale.testCompleted = refill["testCompleted"] | false;
+    scale.testMinute = refill["testMinute"] | -1;
     if (decodePickupFloat(refill["zeroBits"]) == scale.calibration.zero &&
         decodePickupFloat(refill["countsBits"]) == scale.calibration.countsPerGram) {
       scale.emptyGrams = decodePickupFloat(refill["emptyBits"]);
@@ -562,6 +606,9 @@ void restoreWebRefills() {
       scale.automaticPickup = refill["automatic"] | false;
     }
     if (!scale.refillReady) active[i] = false;
+    if (scale.testOnly && scale.refillReady && !scale.testCompleted &&
+        clockValid && scale.refillDate == today() && fired[i] == today()) active[i] = true;
+    if (scale.testOnly && scale.testCompleted && clockValid && scale.refillDate == today()) active[i] = false;
     logOutput.printf("[Refill] ch=%d restored ready=%d date=%s automatic=%d\n",
                      i + 1, scale.refillReady, scale.refillDate.c_str(), scale.automaticPickup);
   }
@@ -593,6 +640,24 @@ void receiveBoxCommand(JsonObjectConst command) {
   const String type = command["type"].as<String>();
   auto& scale = scaleState[i];
   if (type == "confirm_taken") {
+    if (command["testOnly"] == true) {
+      if (!scale.testOnly || command["refillId"].as<String>() != scale.refillId || date != scale.refillDate) {
+        reply["ok"] = false;
+        reply["error"] = "TEST_NOT_CURRENT";
+      } else {
+        record["refill"]["testCompleted"] = true;
+        if (saveControlReply(i, record, reply)) {
+          scale.testCompleted = true;
+          active[i] = false;
+          bool waiting = false;
+          for (bool reminder : active) waiting |= reminder;
+          if (!waiting && BUZZER_PIN >= 0) digitalWrite(BUZZER_PIN, BUZZER_OFF);
+        }
+        return;
+      }
+      saveControlReply(i, record, reply);
+      return;
+    }
     if (clockValid && date > today()) {
       reply["ok"] = false;
       reply["error"] = "CLOCK_NOT_READY";
@@ -642,7 +707,9 @@ void receiveBoxCommand(JsonObjectConst command) {
   if (webCaptureCommand["id"].as<String>() == id && targetScale == i) return;
   const float tolerance = command["tolerance"].as<float>();
   const float minimumDrop = command["minimumDrop"] | scale.calibration.pickupGrams;
-  if (targetScale >= 0) {
+  if (command["testOnly"] == true && minuteOfDay(command["testTime"].as<String>()) < 0) {
+    reply["ok"] = false; reply["error"] = "TEST_TIME_REQUIRED";
+  } else if (targetScale >= 0) {
     reply["ok"] = false; reply["error"] = "CAPTURE_BUSY";
   } else if (!clockValid || date < today()) {
     reply["ok"] = false; reply["error"] = "ROUND_EXPIRED_OR_CLOCK_NOT_READY";
@@ -681,10 +748,14 @@ void callback(char* topic, byte* payload, unsigned int length) {
     receiveBoxCommand(doc.as<JsonObjectConst>());
     return;
   }
-  if (doc["type"] == "intake_ack") {
+  if (doc["type"] == "intake_ack" || doc["type"] == "box_test_ack") {
     if (doc["outcome"] == "partial") return;
     JsonDocument queue;
     if (deserializeJson(queue, pending) || !queue.size()) return;
+    if (doc["type"] == "box_test_ack") {
+      if (queue[0]["type"] != "box_test_result" ||
+          queue[0]["refillId"].as<String>() != doc["refillId"].as<String>()) return;
+    } else if (queue[0]["type"] == "box_test_result") return;
     if (queue[0]["compartment"].as<int>() != doc["compartment"].as<int>() ||
         queue[0]["scheduledDate"].as<String>() != doc["scheduledDate"].as<String>()) return;
     queue.as<JsonArray>().remove(0);
@@ -1224,8 +1295,13 @@ void loop() {
   DateTime now = rtc.now();
   String date = today();
   for (int i = 0; i < 6; i++) {
-    if (times[i] == now.hour() * 60 + now.minute() && (days[i] & (1 << now.dayOfTheWeek())) && fired[i] != date) {
-      auto& scale = scaleState[i];
+    auto& scale = scaleState[i];
+    // An unfinished hardware test expires with its own date.
+    if (scale.testOnly && scale.refillDate != date && fired[i] == scale.refillDate) active[i] = false;
+    const bool testing = scale.testOnly && scale.refillDate == date && scale.refillReady && !scale.testCompleted;
+    const int alarmMinute = testing ? scale.testMinute : times[i];
+    if (alarmMinute == now.hour() * 60 + now.minute() &&
+        (testing || (days[i] & (1 << now.dayOfTheWeek()))) && fired[i] != date) {
       if (scale.refillId.length() && scale.refillDate == date && !scale.refillReady) continue;
       scale.baseline = scale.lastStable && millis() - scale.lastStable <= 3000 &&
                        targetScale != i ? scale.stableGrams : NAN;
@@ -1233,7 +1309,7 @@ void loop() {
       saveReminderBaseline(i, date);
       fired[i] = date;
       prefs.putString(("fired" + String(i)).c_str(), date);
-      active[i] = taken[i] != date;
+      active[i] = (scale.testOnly && scale.refillDate == date && !scale.testCompleted) || taken[i] != date;
       if (!isfinite(scale.baseline)) {
         logOutput.printf("[Pickup] ch=%d unavailable: no stable weight before reminder\n", i + 1);
       }

@@ -27,7 +27,9 @@ vi.mock("./device-api", () => ({
     admin: {
       rpc: db.rpc,
       from: (table: string) =>
-        table === "device_events" ? { insert: db.addEvent, upsert: db.upsertEvent } : { update: db.write },
+        table === "device_events"
+          ? { insert: db.addEvent, upsert: db.upsertEvent }
+          : { update: db.write },
     },
   }),
 }));
@@ -55,14 +57,72 @@ beforeEach(() => {
   });
 });
 
+it("records hardware test completion without dose logs or stock RPCs", async () => {
+  db.boxId = "00000000-0000-4000-8000-000000000001";
+  const refillId = "00000000-0000-4000-8000-000000000002";
+  db.state.box_control = {
+    "1": {
+      refill: {
+        id: refillId,
+        date: "2026-12-10",
+        stage: "ready",
+        tolerance: 0.05,
+        automatic: true,
+        medicineKey: "[]",
+        testOnly: true,
+        testTime: "15:00",
+        testResult: "waiting",
+      },
+    },
+  };
+  const report = {
+    type: "box_test_result",
+    deviceId: db.boxId,
+    compartment: 1,
+    scheduledDate: "2026-12-10",
+    refillId,
+    weight: 0.01,
+  };
+  expect(
+    (
+      await receiveMqttStatus(
+        request({ ...report, refillId: "00000000-0000-4000-8000-000000000003" }),
+      )
+    ).status,
+  ).toBe(200);
+  expect(db.state.box_control!["1"]!.refill!.testResult).toBe("waiting");
+  expect((await receiveMqttStatus(request(report))).ok).toBe(true);
+  expect(db.state.box_control!["1"]!.refill!.testResult).toBe("complete");
+  expect(db.state.intakes).toBeUndefined();
+  expect(db.rpc).not.toHaveBeenCalled();
+  expect((await receiveMqttStatus(request({ ...report, isTake: true }))).status).toBe(200);
+  expect(db.rpc).not.toHaveBeenCalled();
+  db.state.box_control!["1"]!.refill!.testResult = "stopped";
+  expect((await receiveMqttStatus(request(report))).ok).toBe(true);
+  expect(db.state.box_control!["1"]!.refill!.testResult).toBe("stopped");
+});
+
 it("rejects automatic intake while the refill is manual or the reference is stale", async () => {
   db.boxId = "00000000-0000-4000-8000-000000000001";
   const refillId = "00000000-0000-4000-8000-000000000002";
-  db.state.box_control = { "1": { refill: {
-    id: refillId, date: "2026-12-10", stage: "ready", tolerance: 0.05, automatic: false, medicineKey: "[]",
-  } } };
+  db.state.box_control = {
+    "1": {
+      refill: {
+        id: refillId,
+        date: "2026-12-10",
+        stage: "ready",
+        tolerance: 0.05,
+        automatic: false,
+        medicineKey: "[]",
+      },
+    },
+  };
   const report = {
-    deviceId: db.boxId, compartment: 1, isTake: true, scheduledDate: "2026-12-10", refillId,
+    deviceId: db.boxId,
+    compartment: 1,
+    isTake: true,
+    scheduledDate: "2026-12-10",
+    refillId,
   };
   expect((await receiveMqttStatus(request(report))).status).toBe(409);
   expect(db.rpc).not.toHaveBeenCalled();
@@ -215,21 +275,30 @@ it("accepts a single load cell for the whole box when configured", async () => {
   );
 });
 
-
 it("deduplicates partial reports and leaves dose confirmation and stock unchanged", async () => {
   db.boxId = "00000000-0000-4000-8000-000000000001";
-  const report = { type: "intake_partial", deviceId: db.boxId, compartment: 2,
-    scheduledDate: "2026-11-22", removedWeightG: 0.65 };
+  const report = {
+    type: "intake_partial",
+    deviceId: db.boxId,
+    compartment: 2,
+    scheduledDate: "2026-11-22",
+    removedWeightG: 0.65,
+  };
   for (let attempt = 0; attempt < 2; attempt++) {
     expect((await receiveMqttStatus(request(report), db.boxId)).ok).toBe(true);
   }
   expect(db.upsertEvent).toHaveBeenCalledTimes(2);
   expect(db.upsertEvent.mock.calls[0]).toEqual(db.upsertEvent.mock.calls[1]);
-  expect(db.upsertEvent).toHaveBeenCalledWith(expect.objectContaining({
-    device_id: db.boxId,
-    event_type: "intake_partial",
-    payload: { compartment: 2, scheduledDate: "2026-11-22", removedWeightG: 0.65 },
-  }), { onConflict: "id", ignoreDuplicates: true });
+  expect(db.upsertEvent).toHaveBeenCalledWith(
+    expect.objectContaining({
+      device_id: db.boxId,
+      event_type: "intake_partial",
+      payload: { compartment: 2, scheduledDate: "2026-11-22", removedWeightG: 0.65 },
+    }),
+    { onConflict: "id", ignoreDuplicates: true },
+  );
   expect(db.rpc).not.toHaveBeenCalled();
-  expect((await receiveMqttStatus(request({ ...report, removedWeightG: 0 }), db.boxId)).status).toBe(400);
+  expect(
+    (await receiveMqttStatus(request({ ...report, removedWeightG: 0 }), db.boxId)).status,
+  ).toBe(400);
 });

@@ -311,7 +311,18 @@ export function MqttSessionProvider({ userId, children }: { userId: string; chil
             const snapshot = JSON.stringify(config.channels);
             if (snapshot === rtcSnapshot) return;
             for (const channel of config.channels) {
-              if (!(await publishMessage(JSON.stringify(rtcMqttPayload(channel, settings.compartmentWeightsG?.[channel.compartment - 1])), false))) return;
+              if (
+                !(await publishMessage(
+                  JSON.stringify(
+                    rtcMqttPayload(
+                      channel,
+                      settings.compartmentWeightsG?.[channel.compartment - 1],
+                    ),
+                  ),
+                  false,
+                ))
+              )
+                return;
             }
             rtcSnapshot = snapshot;
             return;
@@ -423,7 +434,11 @@ export function MqttSessionProvider({ userId, children }: { userId: string; chil
             if (packet.retain || oversize) return;
             try {
               const request = JSON.parse(message);
-              if (settings.rtc && request.type === "schedule_request" && request.deviceId === deviceId) {
+              if (
+                settings.rtc &&
+                request.type === "schedule_request" &&
+                request.deviceId === deviceId
+              ) {
                 rtcSnapshot = "";
                 void checkDue();
                 return;
@@ -458,14 +473,37 @@ export function MqttSessionProvider({ userId, children }: { userId: string; chil
                   if (settings.rtc) {
                     try {
                       const report = JSON.parse(message);
+                      if (report.deviceId === deviceId && report.type === "box_test_result") {
+                        await publishMessage(
+                          JSON.stringify({
+                            type: "box_test_ack",
+                            compartment: report.compartment,
+                            scheduledDate: report.scheduledDate,
+                            refillId: report.refillId,
+                          }),
+                          false,
+                        );
+                      }
                       const partial = partialIntakeSchema.safeParse(report);
-                      if (partial.success) void queryClient.invalidateQueries({ queryKey: ["device_events", "partial"] });
-                      if (report.deviceId === deviceId && (report.isTake === true || partial.success)) {
-                        await publishMessage(JSON.stringify({
-                          type: "intake_ack", compartment: report.compartment,
-                          ...(partial.success ? { outcome: "partial" } : {}),
-                          ...(report.scheduledDate ? { scheduledDate: report.scheduledDate } : {}),
-                        }), false);
+                      if (partial.success)
+                        void queryClient.invalidateQueries({
+                          queryKey: ["device_events", "partial"],
+                        });
+                      if (
+                        report.deviceId === deviceId &&
+                        (report.isTake === true || partial.success)
+                      ) {
+                        await publishMessage(
+                          JSON.stringify({
+                            type: "intake_ack",
+                            compartment: report.compartment,
+                            ...(partial.success ? { outcome: "partial" } : {}),
+                            ...(report.scheduledDate
+                              ? { scheduledDate: report.scheduledDate }
+                              : {}),
+                          }),
+                          false,
+                        );
                       }
                     } catch {
                       // Non-JSON traffic does not have an application acknowledgement.

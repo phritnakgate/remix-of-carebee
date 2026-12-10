@@ -12,7 +12,7 @@ const roundSchema = z.object({
 
 export const confirmBoxRound = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .validator(roundSchema)
+  .validator(roundSchema.extend({ testRefillId: z.string().uuid().optional() }))
   .handler(async ({ data, context }) => {
     const device = await context.supabase
       .from("devices")
@@ -22,6 +22,36 @@ export const confirmBoxRound = createServerFn({ method: "POST" })
       .maybeSingle();
     if (device.error) throw device.error;
     if (!device.data) throw new Error("BOX_NOT_ACCESSIBLE");
+    if (data.testRefillId) {
+      const { updateBoxControls } = await import("./box-control.server");
+      const commandId = crypto.randomUUID();
+      await updateBoxControls(data.deviceId, async (controls) => {
+        const channel = controls[String(data.compartment)];
+        if (
+          !channel?.refill?.testOnly ||
+          channel.refill.id !== data.testRefillId ||
+          channel.refill.date !== data.date
+        )
+          throw new Error("BOX_TEST_NOT_CURRENT");
+        return {
+          ...controls,
+          [String(data.compartment)]: {
+            ...channel,
+            error: undefined,
+            command: {
+              id: commandId,
+              sequence: (channel.command?.sequence ?? 0) + 1,
+              type: "confirm_taken",
+              compartment: data.compartment,
+              scheduledDate: data.date,
+              refillId: data.testRefillId,
+              testOnly: true,
+            },
+          },
+        };
+      });
+      return { confirmed: 0 };
+    }
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const result = await rtcDb(supabaseAdmin).rpc("confirm_box_compartment_manually", {
       _device_id: data.deviceId,
@@ -47,6 +77,11 @@ export const setBoxRefill = createServerFn({ method: "POST" })
       tolerance: z.number().min(0.001).max(5),
       minimumDrop: z.number().min(0.001).max(5),
       automatic: z.boolean(),
+      testOnly: z.boolean().default(false),
+      testTime: z
+        .string()
+        .regex(/^([01]\d|2[0-3]):[0-5]\d$/)
+        .optional(),
     }),
   )
   .handler(async ({ data, context }) => {
@@ -65,7 +100,11 @@ export const setBoxRefill = createServerFn({ method: "POST" })
     const doses = await boxRound(data.deviceId, ownerId, data.compartment, data.date);
     const medicineKey = refillMedicineKey(doses);
     if (!doses.length) throw new Error("BOX_NO_ROUND");
-    if (doses.every((dose) => dose.log)) throw new Error("REFILL_ROUND_TAKEN");
+    const alreadyTaken = doses.every((dose) => dose.log);
+    if (data.testOnly && (data.date !== today || !alreadyTaken))
+      throw new Error("BOX_TEST_REQUIRES_TAKEN");
+    if (data.testOnly && !data.testTime) throw new Error("BOX_TEST_TIME_REQUIRED");
+    if (!data.testOnly && alreadyTaken) throw new Error("REFILL_ROUND_TAKEN");
     if (data.action === "start" && data.date > today) {
       const current = await boxRound(data.deviceId, ownerId, data.compartment, today);
       if (current.some((dose) => !dose.log)) throw new Error("REFILL_PREVIOUS_PENDING");
@@ -98,7 +137,8 @@ export const setBoxRefill = createServerFn({ method: "POST" })
         (!refillId ||
           channel.refill?.id !== refillId ||
           channel.refill.date !== data.date ||
-          channel.refill.stage !== "empty_ready")
+          channel.refill.stage !== "empty_ready" ||
+          !!channel.refill.testOnly !== data.testOnly)
       )
         throw new Error("REFILL_EMPTY_REQUIRED");
       const command: BoxCommand = {
@@ -114,6 +154,10 @@ export const setBoxRefill = createServerFn({ method: "POST" })
             ? (channel.refill!.minimumDrop ?? data.minimumDrop)
             : data.minimumDrop,
         automatic: data.automatic,
+        testOnly: data.testOnly,
+        ...(data.testOnly
+          ? { testTime: data.action === "finish" ? channel.refill!.testTime : data.testTime }
+          : {}),
       };
       return {
         ...controls,
@@ -130,6 +174,9 @@ export const setBoxRefill = createServerFn({ method: "POST" })
                   tolerance: data.tolerance,
                   minimumDrop: data.minimumDrop,
                   automatic: data.automatic,
+                  testOnly: data.testOnly,
+                  ...(data.testOnly ? { testTime: data.testTime } : {}),
+                  ...(data.testOnly ? { testResult: "waiting" as const } : {}),
                   medicineKey,
                 }
               : { ...channel.refill!, stage: "fill_pending", automatic: data.automatic },

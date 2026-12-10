@@ -3,6 +3,18 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 export type Lang = "th" | "en";
 
 const en = {
+  boxTestToday: "Test this compartment today",
+  boxTestNotice: "Hardware test only. Medicine history and stock are not changed.",
+  boxTestTime: "Test alarm time",
+  boxTestRequiresTaken: "Today's real round must be confirmed before testing this compartment.",
+  boxTestNotCurrent: "This test has been replaced. Refresh the box and try again.",
+  boxTestTimeRequired: "Choose a test alarm time.",
+  boxTestStop: "Stop test",
+  boxTestStopPrompt: "Stop this compartment's hardware test?",
+  boxTestStopQueued: "Stop requested. Waiting for the box to acknowledge.",
+  boxTestComplete: "Complete-pickup test received",
+  boxTestStopped: "Test stopped by the box",
+  boxTestWaiting: "Waiting for the test alarm and pickup",
   boxControlSetupRequired: "Whole-compartment confirmation is not configured yet. Contact the administrator.",
   boxReadingUnstable: "The reading is moving. Close the lid, release your hands, wait and try again.",
   boxCaptureTimeout: "No stable reading arrived in time. Check the scale connection and try again.",
@@ -387,6 +399,18 @@ const en = {
 export type DictKey = keyof typeof en;
 
 const th: Record<DictKey, string> = {
+  boxTestToday: "ทดสอบเครื่องวันนี้",
+  boxTestNotice: "ทดสอบเครื่องเท่านั้น ไม่เพิ่มประวัติกินยาและไม่ตัดสต็อก",
+  boxTestTime: "เวลาเตือนทดสอบ",
+  boxTestRequiresTaken: "ยืนยันรอบยาจริงของวันนี้ก่อนเริ่มทดสอบช่องนี้",
+  boxTestNotCurrent: "มีการเริ่มทดสอบรอบใหม่แล้ว รีเฟรชกล่องแล้วลองอีกครั้ง",
+  boxTestTimeRequired: "เลือกเวลาเตือนทดสอบก่อน",
+  boxTestStop: "หยุดทดสอบ",
+  boxTestStopPrompt: "หยุดการทดสอบช่องนี้ใช่ไหม?",
+  boxTestStopQueued: "ส่งคำขอหยุดทดสอบแล้ว กำลังรอให้กล่องตอบรับ",
+  boxTestComplete: "ได้รับผลทดสอบหยิบครบแล้ว",
+  boxTestStopped: "กล่องหยุดการทดสอบแล้ว",
+  boxTestWaiting: "กำลังรอเวลาเตือนและผลการหยิบในการทดสอบ",
   boxControlSetupRequired: "ระบบยืนยันทั้งช่องยังไม่พร้อมใช้งาน กรุณาติดต่อผู้ดูแลระบบ",
   boxReadingUnstable: "น้ำหนักยังไม่นิ่ง ปิดฝา ปล่อยมือ รอสักครู่แล้วลองอีกครั้ง",
   boxCaptureTimeout: "ไม่ได้ค่านิ่งภายในเวลาที่กำหนด ตรวจการเชื่อมต่อชุดชั่งแล้วลองอีกครั้ง",

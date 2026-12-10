@@ -22,14 +22,14 @@ const doses = ["Ome", "Zinc"].map((name, index) => ({
   log: null,
   dueNow: false,
   medicine: { id: String(index), name, device_id: device.id, pills_per_dose: 1, color: "blue" },
-  schedule: { dose_time: "08:00", box_slot: "morning_before" },
+  schedule: { id: "schedule-" + index, dose_time: "08:00", box_slot: "morning_before" },
 })) as Dose[];
-function mount(box = device) {
+function mount(box = device, rows = doses) {
   return render(
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { mutations: { retry: false } } })}
     >
-      <BoxRoundCard device={box} compartment={1} date="2026-12-10" doses={doses} />
+      <BoxRoundCard device={box} compartment={1} date="2026-12-10" doses={rows} />
     </QueryClientProvider>,
   );
 }
@@ -38,6 +38,58 @@ beforeEach(() => {
   vi.spyOn(window, "confirm").mockReturnValue(true);
   vi.mocked(confirmBoxRound).mockResolvedValue({ confirmed: 2 });
   vi.mocked(setBoxRefill).mockResolvedValue({ refillId: "00000000-0000-4000-8000-000000000002" });
+});
+it("allows testing an already taken round today without confirming it again", async () => {
+  mount(
+    device,
+    doses.map((dose) => ({ ...dose, status: "taken" })),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "boxRefill" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: /boxTestToday/ }));
+  fireEvent.click(screen.getByRole("button", { name: "refillCaptureEmpty" }));
+  await waitFor(() =>
+    expect(setBoxRefill).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        action: "start",
+        date: "2026-12-10",
+        testOnly: true,
+        testTime: expect.stringMatching(/^\d{2}:\d{2}$/),
+      }),
+    }),
+  );
+  expect(confirmBoxRound).not.toHaveBeenCalled();
+});
+it("stops an active hardware test using its session id", async () => {
+  const id = "00000000-0000-4000-8000-000000000002";
+  mount(
+    {
+      ...device,
+      last_status: {
+        box_control: {
+          "1": {
+            refill: {
+              id,
+              date: "2026-12-10",
+              stage: "ready",
+              tolerance: 0.05,
+              automatic: true,
+              medicineKey: "[]",
+              testOnly: true,
+              testTime: "15:00",
+              testResult: "waiting",
+            },
+          },
+        },
+      },
+    },
+    doses.map((dose) => ({ ...dose, status: "taken" })),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "boxTestStop" }));
+  await waitFor(() =>
+    expect(confirmBoxRound).toHaveBeenCalledWith({
+      data: { deviceId: device.id, compartment: 1, date: "2026-12-10", testRefillId: id },
+    }),
+  );
 });
 it("shows all medicines and confirms the whole round with one server action", async () => {
   mount();

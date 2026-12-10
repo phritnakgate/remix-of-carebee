@@ -26,7 +26,10 @@ export function DeviceRefillDialog({
   const rounds = groupBoxDoses(result.doses).filter(
     (group) => group.grouped && group.deviceId === device.id && group.compartment === compartment,
   );
-  const round = rounds.find((group) => group.doses.some((dose) => !dose.log)) ?? rounds[0];
+  const round =
+    rounds.find((group) => group.date === dates[0]) ??
+    rounds.find((group) => group.doses.some((dose) => !dose.log)) ??
+    rounds[0];
   return (
     <Dialog
       open

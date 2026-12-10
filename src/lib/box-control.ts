@@ -12,6 +12,11 @@ export const boxCommandSchema = z.object({
   tolerance: z.number().positive().max(5).optional(),
   minimumDrop: z.number().positive().max(5).optional(),
   automatic: z.boolean().optional(),
+  testOnly: z.boolean().optional(),
+  testTime: z
+    .string()
+    .regex(/^([01]\d|2[0-3]):[0-5]\d$/)
+    .optional(),
 });
 export type BoxCommand = z.infer<typeof boxCommandSchema>;
 
@@ -22,6 +27,12 @@ export const refillSchema = z.object({
   tolerance: z.number().positive().max(5),
   minimumDrop: z.number().positive().max(5).optional(),
   automatic: z.boolean(),
+  testOnly: z.boolean().optional(),
+  testTime: z
+    .string()
+    .regex(/^([01]\d|2[0-3]):[0-5]\d$/)
+    .optional(),
+  testResult: z.enum(["waiting", "complete", "stopped"]).optional(),
   medicineKey: z.string().optional(),
   emptyGrams: z.number().finite().optional(),
   loadedGrams: z.number().finite().optional(),
@@ -121,6 +132,9 @@ export function acknowledgeBoxCommand(previous: DeviceStatusPayload, ack: BoxCom
   if (!ack.ok && channel.command.type === "capture_loaded" && refill) {
     refill = { ...refill, stage: "empty_ready" };
   }
+  if (ack.ok && channel.command.type === "confirm_taken" && channel.command.testOnly && refill) {
+    refill = { ...refill, testResult: "stopped" };
+  }
   return {
     ...previous,
     box_control: {
@@ -130,6 +144,42 @@ export function acknowledgeBoxCommand(previous: DeviceStatusPayload, ack: BoxCom
         ...(refill ? { refill } : {}),
         acknowledgedId: ack.commandId,
         ...(ack.ok ? { error: undefined } : { error: ack.error || "DEVICE_REJECTED" }),
+      },
+    },
+  };
+}
+
+export const boxTestResultSchema = z.object({
+  type: z.literal("box_test_result"),
+  deviceId: z.string().uuid(),
+  compartment: z.number().int().min(1).max(6),
+  scheduledDate: z.string().date(),
+  refillId: z.string().uuid(),
+  weight: z.number().finite().nullable().optional(),
+});
+
+export function recordBoxTestResult(
+  previous: DeviceStatusPayload,
+  report: z.infer<typeof boxTestResultSchema>,
+) {
+  const controls = boxControls(previous);
+  const key = String(report.compartment);
+  const channel = controls[key];
+  if (
+    !channel?.refill?.testOnly ||
+    channel.refill.id !== report.refillId ||
+    channel.refill.date !== report.scheduledDate ||
+    channel.refill.stage !== "ready"
+  )
+    return null;
+  if (channel.refill.testResult === "stopped") return previous;
+  return {
+    ...previous,
+    box_control: {
+      ...controls,
+      [key]: {
+        ...channel,
+        refill: { ...channel.refill, testResult: "complete" as const },
       },
     },
   };

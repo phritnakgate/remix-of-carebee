@@ -23,6 +23,9 @@ const errors: Record<string, DictKey> = {
   REFILL_PREVIOUS_PENDING: "refillPreviousPending",
   REFILL_EMPTY_REQUIRED: "refillEmptyRequired",
   REFILL_MEDICINES_CHANGED: "refillMedicinesChanged",
+  BOX_TEST_REQUIRES_TAKEN: "boxTestRequiresTaken",
+  BOX_TEST_NOT_CURRENT: "boxTestNotCurrent",
+  BOX_TEST_TIME_REQUIRED: "boxTestTimeRequired",
 };
 const deviceErrors: Record<string, DictKey> = {
   READING_UNSTABLE: "boxReadingUnstable",
@@ -61,6 +64,14 @@ export function BoxRoundCard({
   const refill = useServerFn(setBoxRefill);
   const channel = boxControls(device.last_status)[String(compartment)];
   const allTaken = doses.every((dose) => dose.status === "taken");
+  const [testOnly, setTestOnly] = useState(
+    channel?.refill?.testOnly === true && channel.refill.date === date,
+  );
+  const [testTime, setTestTime] = useState(() => {
+    if (channel?.refill?.testOnly && channel.refill.testTime) return channel.refill.testTime;
+    const next = new Date(Date.now() + 3 * 60_000);
+    return `${String(next.getHours()).padStart(2, "0")}:${String(next.getMinutes()).padStart(2, "0")}`;
+  });
   const [showRefill, setShowRefill] = useState(refillOnly);
   const [refillDate, setRefillDate] = useState("");
   const [tolerance, setTolerance] = useState(channel?.refill?.tolerance ?? 0.05);
@@ -71,12 +82,17 @@ export function BoxRoundCard({
   const currentRefill = channel?.refill;
   const targetDate =
     refillDate ||
-    (currentRefill && currentRefill.stage !== "ready"
-      ? currentRefill.date
-      : allTaken
-        ? nextDate(date)
-        : date);
+    (testOnly
+      ? date
+      : currentRefill && currentRefill.stage !== "ready"
+        ? currentRefill.date
+        : allTaken
+          ? nextDate(date)
+          : date);
   const filling = currentRefill?.date === targetDate ? currentRefill : undefined;
+  const hardwareTest =
+    currentRefill?.testOnly && currentRefill.date === date && currentRefill.stage === "ready";
+  const testFinished = hardwareTest && currentRefill.testResult !== "waiting";
   const pending =
     !!channel?.command && channel.command.id !== channel.acknowledgedId && !channel.error;
   const confirmation =
@@ -93,10 +109,18 @@ export function BoxRoundCard({
     toast.error(t(errors[error.message] ?? "boxControlFailed"));
   }
   const confirm = useMutation({
-    mutationFn: () => confirmRound({ data: { deviceId: device.id, compartment, date } }),
+    mutationFn: () =>
+      confirmRound({
+        data: {
+          deviceId: device.id,
+          compartment,
+          date,
+          ...(hardwareTest ? { testRefillId: currentRefill.id } : {}),
+        },
+      }),
     onSuccess: () => {
       refresh();
-      toast.success(t("boxRoundConfirmed"));
+      toast.success(t(hardwareTest ? "boxTestStopQueued" : "boxRoundConfirmed"));
     },
     onError: failed,
   });
@@ -112,6 +136,8 @@ export function BoxRoundCard({
           tolerance,
           minimumDrop,
           automatic,
+          testOnly,
+          ...(testOnly ? { testTime } : {}),
         },
       }),
     onSuccess: refresh,
@@ -127,7 +153,7 @@ export function BoxRoundCard({
   const connected = connections[device.id]?.state === "connected";
   const recipeChanged =
     currentRefill?.date === date && currentRefill.medicineKey !== refillMedicineKey(doses);
-  const alreadyFilled = filling?.stage === "ready" && !allTaken && !recipeChanged;
+  const alreadyFilled = filling?.stage === "ready" && !allTaken && !recipeChanged && !testOnly;
   return (
     <article className="space-y-3 rounded-2xl border bg-card p-3 shadow-soft sm:p-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -165,23 +191,41 @@ export function BoxRoundCard({
           </li>
         ))}
       </ul>
-      {!refillOnly && (
+      {(!refillOnly || hardwareTest) && (
         <div className="flex flex-wrap gap-2">
           <Button
             variant="success"
-            disabled={confirm.isPending || (allTaken && !!confirmation && !confirmation.error)}
+            disabled={
+              confirm.isPending ||
+              (hardwareTest ? testFinished : allTaken && !!confirmation && !confirmation.error)
+            }
             onClick={() => {
-              if (window.confirm(t("boxConfirmAllPrompt"))) confirm.mutate();
+              if (window.confirm(t(hardwareTest ? "boxTestStopPrompt" : "boxConfirmAllPrompt")))
+                confirm.mutate();
             }}
           >
             <Check aria-hidden />
-            {t(allTaken ? "boxSyncConfirmation" : "boxMarkAllTaken")}
+            {t(hardwareTest ? "boxTestStop" : allTaken ? "boxSyncConfirmation" : "boxMarkAllTaken")}
           </Button>
-          <Button variant="outline" onClick={() => setShowRefill(!showRefill)}>
-            <PackagePlus aria-hidden />
-            {t("boxRefill")}
-          </Button>
+          {!refillOnly && (
+            <Button variant="outline" onClick={() => setShowRefill(!showRefill)}>
+              <PackagePlus aria-hidden />
+              {t("boxRefill")}
+            </Button>
+          )}
         </div>
+      )}
+      {currentRefill?.testOnly && currentRefill.date === date && (
+        <p role="status" className="rounded-lg bg-muted p-3 text-sm">
+          {t("boxTestNotice")} ·{" "}
+          {t(
+            currentRefill.testResult === "complete"
+              ? "boxTestComplete"
+              : currentRefill.testResult === "stopped"
+                ? "boxTestStopped"
+                : "boxTestWaiting",
+          )}
+        </p>
       )}
       {confirmation && (
         <p role="status" className="text-sm text-muted-foreground">
@@ -212,6 +256,40 @@ export function BoxRoundCard({
       )}
       {showRefill && (
         <div className="space-y-3 rounded-xl border bg-muted/30 p-3">
+          {allTaken && (
+            <label className="flex items-start gap-2 text-sm font-medium">
+              <input
+                type="checkbox"
+                checked={testOnly}
+                disabled={pending || capture.isPending}
+                onChange={(event) => {
+                  setTestOnly(event.target.checked);
+                  setRefillDate(event.target.checked ? date : "");
+                  setAutomatic(event.target.checked);
+                }}
+                className="mt-1"
+              />
+              <span>
+                {t("boxTestToday")}
+                <span className="block font-normal text-muted-foreground">
+                  {t("boxTestNotice")}
+                </span>
+              </span>
+            </label>
+          )}
+          {testOnly && (
+            <label className="block text-sm font-medium">
+              {t("boxTestTime")}
+              <input
+                aria-label={t("boxTestTime")}
+                type="time"
+                value={testTime}
+                disabled={pending || capture.isPending || filling?.stage === "empty_ready"}
+                onChange={(event) => setTestTime(event.target.value)}
+                className="ml-2 rounded-md border bg-background px-2 py-1"
+              />
+            </label>
+          )}
           <label className="block text-sm font-medium">
             {t("refillForDate")}
             <input
@@ -219,7 +297,7 @@ export function BoxRoundCard({
               type="date"
               min={date}
               value={targetDate}
-              disabled={pending || capture.isPending}
+              disabled={testOnly || pending || capture.isPending}
               onChange={(event) => setRefillDate(event.target.value)}
               className="ml-2 rounded-md border bg-background px-2 py-1"
             />
