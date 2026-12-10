@@ -63,7 +63,6 @@ export const forwardMqttSensor = createServerFn({ method: "POST" })
       .from("devices")
       .select("id")
       .eq("id", data.deviceId)
-      .eq("owner_id", context.userId)
       .eq("mode", "real")
       .maybeSingle();
     if (!device) return false;

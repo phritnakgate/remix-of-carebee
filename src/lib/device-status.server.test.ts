@@ -31,6 +31,7 @@ vi.mock("./device-api", () => ({
   }),
 }));
 vi.mock("./reminder-template.server", () => ({ readSharedTemplate: vi.fn() }));
+vi.mock("./box-control.server", () => ({ boxRound: async () => [] }));
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -50,6 +51,24 @@ beforeEach(() => {
     };
     return query;
   });
+});
+
+it("rejects automatic intake while the refill is manual or the reference is stale", async () => {
+  db.boxId = "00000000-0000-4000-8000-000000000001";
+  const refillId = "00000000-0000-4000-8000-000000000002";
+  db.state.box_control = { "1": { refill: {
+    id: refillId, date: "2026-12-10", stage: "ready", tolerance: 0.05, automatic: false, medicineKey: "[]",
+  } } };
+  const report = {
+    deviceId: db.boxId, compartment: 1, isTake: true, scheduledDate: "2026-12-10", refillId,
+  };
+  expect((await receiveMqttStatus(request(report))).status).toBe(409);
+  expect(db.rpc).not.toHaveBeenCalled();
+  db.state.box_control["1"]!.refill!.automatic = true;
+  expect((await receiveMqttStatus(request({ ...report, refillId: undefined }))).status).toBe(409);
+  expect(db.rpc).not.toHaveBeenCalled();
+  expect((await receiveMqttStatus(request(report))).ok).toBe(true);
+  expect(db.rpc).toHaveBeenCalledTimes(1);
 });
 
 it("confirms a compartment without a weight measurement and preserves taken status on later telemetry", async () => {

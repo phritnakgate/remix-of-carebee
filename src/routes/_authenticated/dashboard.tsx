@@ -3,21 +3,36 @@ import { PartyPopper, Pill, Plus } from "lucide-react";
 import { toast } from "sonner";
 
 import { HardwareSummary } from "@/components/hardware-status";
-import { DoseCard, EmptyState, StatTile, fmtTime, useLongDate } from "@/components/med-ui";
+import { BoxRoundCard } from "@/components/box-round-card";
+import { groupBoxDoses } from "@/lib/box-control";
+import {
+  DoseCard,
+  EmptyState,
+  SimBadge,
+  StatTile,
+  fmtTime,
+  useLongDate,
+} from "@/components/med-ui";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { useActiveBox } from "@/lib/active-box";
 import { useI18n } from "@/lib/i18n";
-import { scheduleFood, scheduleSlotLabel, summarize, toDateKey } from "@/lib/medication";
+import { scheduleFood, scheduleSlotLabel, summarize, toDateKey, type Dose } from "@/lib/medication";
 import { useConfirmDose, useDevices, useDoses, useNow, useUndoDose } from "@/lib/queries";
 
 export const Route = createFileRoute("/_authenticated/dashboard")({
   head: () => ({
     meta: [
       { title: "Today — Smart Medicine Reminder Box" },
-      { name: "description", content: "Today's medicines, taken and missed doses, and reminder box status." },
+      {
+        name: "description",
+        content: "Today's medicines, taken and missed doses, and reminder box status.",
+      },
       { property: "og:title", content: "Today — Smart Medicine Reminder Box" },
-      { property: "og:description", content: "Today's medicines, taken and missed doses, and reminder box status." },
+      {
+        property: "og:description",
+        content: "Today's medicines, taken and missed doses, and reminder box status.",
+      },
     ],
   }),
   component: Dashboard,
@@ -31,15 +46,57 @@ function Dashboard() {
   const today = toDateKey(now);
   const { doses, isLoading } = useDoses([ownerId], [today], now);
   const devices = useDevices(ownerId);
-  const boxNames = new Map((devices.data ?? []).filter((d) => d.mode === "real").map((d) => [d.id, d.name]));
+  const boxNames = new Map(
+    (devices.data ?? []).filter((d) => d.mode === "real").map((d) => [d.id, d.name]),
+  );
   const confirm = useConfirmDose();
   const undo = useUndoDose();
+  const groups = groupBoxDoses(doses);
+  const realBoxes = (devices.data ?? []).filter((device) => device.mode === "real");
+  const groupedKeys = new Set(
+    groups
+      .filter(
+        (group) =>
+          group.grouped &&
+          group.deviceId &&
+          group.compartment &&
+          group.compartment <= 6 &&
+          realBoxes.some((device) => device.id === group.deviceId),
+      )
+      .flatMap((group) => group.doses.map((dose) => dose.key)),
+  );
   const s = summarize(doses);
   const next = doses.find((d) => d.status === "pending");
 
   const hour = now.getHours();
   const greeting = hour < 12 ? t("goodMorning") : hour < 17 ? t("goodAfternoon") : t("goodEvening");
   const name = isOwn ? me?.display_name : ownerProfile?.display_name;
+  const remainingDoses = doses.filter((dose) => !groupedKeys.has(dose.key));
+  function renderDose(dose: Dose) {
+    const device = devices.data?.find((item) => item.id === dose.medicine.device_id);
+    return (
+      <DoseCard
+        key={dose.key}
+        dose={dose}
+        boxName={device?.name}
+        busy={confirm.isPending || undo.isPending}
+        onTake={() =>
+          confirm.mutate(
+            {
+              dose,
+              userId,
+              ...(device?.mode === "simulated" ? { source: "simulated", deviceId: device.id } : {}),
+            },
+            {
+              onSuccess: () => toast.success(`${dose.medicine.name} — ${t("taken")}`),
+              onError: (error) => toast.error(error.message),
+            },
+          )
+        }
+        onUndo={() => undo.mutate(dose, { onError: (error) => toast.error(error.message) })}
+      />
+    );
+  }
 
   return (
     <div className="space-y-5 sm:space-y-6">
@@ -51,14 +108,23 @@ function Dashboard() {
         </h1>
         {next ? (
           <div className="mt-3 flex flex-wrap items-center gap-3 rounded-xl bg-card/80 p-3">
-            <div className="text-3xl font-bold tabular-nums text-primary sm:text-4xl">{fmtTime(next.schedule.dose_time)}</div>
+            <div className="text-3xl font-bold tabular-nums text-primary sm:text-4xl">
+              {fmtTime(next.schedule.dose_time)}
+            </div>
             <div>
               <p className="text-base font-semibold text-muted-foreground">{t("nextDose")}</p>
               <p className="text-2xl font-bold">
                 {next.medicine.name}{" "}
                 <span className="text-lg font-medium text-muted-foreground">
-                  · {t(next.schedule.box_slot ? scheduleSlotLabel(next.schedule) : `food_${scheduleFood(next.schedule, next.medicine)}`)}
-                  {next.medicine.device_id && boxNames.has(next.medicine.device_id) ? ` · ${boxNames.get(next.medicine.device_id)}` : ""}
+                  ·{" "}
+                  {t(
+                    next.schedule.box_slot
+                      ? scheduleSlotLabel(next.schedule)
+                      : `food_${scheduleFood(next.schedule, next.medicine)}`,
+                  )}
+                  {next.medicine.device_id && boxNames.has(next.medicine.device_id)
+                    ? ` · ${boxNames.get(next.medicine.device_id)}`
+                    : ""}
                 </span>
               </p>
             </div>
@@ -85,7 +151,11 @@ function Dashboard() {
         <StatTile label={t("taken")} value={s.taken} tone="taken" />
         <StatTile label={t("pending")} value={s.pending} tone="pending" />
         <StatTile label={t("missed")} value={s.missed} tone="missed" />
-        <StatTile label={t("adherence")} value={s.adherence === null ? "—" : `${s.adherence}%`} tone="primary" />
+        <StatTile
+          label={t("adherence")}
+          value={s.adherence === null ? "—" : `${s.adherence}%`}
+          tone="primary"
+        />
       </section>
 
       <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(16rem,22rem)]">
@@ -107,21 +177,56 @@ function Dashboard() {
             />
           ) : (
             <div className="space-y-3">
-              {doses.map((d) => (
-                <DoseCard
-                  key={d.key}
-                  dose={d}
-                  boxName={d.medicine.device_id ? boxNames.get(d.medicine.device_id) : undefined}
-                  busy={confirm.isPending || undo.isPending}
-                  onTake={() =>
-                    confirm.mutate(
-                      { dose: d, userId },
-                      { onSuccess: () => toast.success(`${d.medicine.name} — ${t("taken")}`), onError: (e) => toast.error(e.message) },
-                    )
-                  }
-                  onUndo={() => undo.mutate(d, { onError: (e) => toast.error(e.message) })}
-                />
-              ))}
+              {realBoxes.map((device) => {
+                const rounds = groups.filter(
+                  (group) =>
+                    group.grouped &&
+                    group.deviceId === device.id &&
+                    group.compartment &&
+                    group.compartment <= 6,
+                );
+                if (!rounds.length) return null;
+                return (
+                  <section key={device.id} className="space-y-3">
+                    <h3 className="text-xl font-bold">{device.name}</h3>
+                    {rounds.map((group) => (
+                      <BoxRoundCard
+                        key={group.compartment}
+                        device={device}
+                        compartment={group.compartment!}
+                        date={group.date}
+                        doses={group.doses}
+                      />
+                    ))}
+                  </section>
+                );
+              })}
+              {(devices.data ?? []).map((device) => {
+                const remaining = remainingDoses.filter(
+                  (dose) => dose.medicine.device_id === device.id,
+                );
+                if (!remaining.length) return null;
+                return (
+                  <section
+                    key={device.id}
+                    className={
+                      device.mode === "simulated"
+                        ? "space-y-3 rounded-2xl border border-dashed border-sim bg-sim-soft p-3"
+                        : "space-y-3"
+                    }
+                  >
+                    <h3 className="flex flex-wrap items-center gap-2 text-xl font-bold">
+                      {device.name} {device.mode === "simulated" && <SimBadge />}
+                    </h3>
+                    {remaining.map(renderDose)}
+                  </section>
+                );
+              })}
+              {remainingDoses
+                .filter(
+                  (dose) => !devices.data?.some((device) => device.id === dose.medicine.device_id),
+                )
+                .map(renderDose)}
             </div>
           )}
         </section>

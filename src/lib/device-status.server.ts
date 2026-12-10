@@ -5,6 +5,12 @@ import { authenticateDevice, json, zonedNow } from "@/lib/device-api";
 import { rtcReportSchema } from "./rtc";
 import { rtcDb } from "./rtc-db";
 import {
+  acknowledgeBoxCommand,
+  boxCommandAckSchema,
+  boxControls,
+  refillMedicineKey,
+} from "./box-control";
+import {
   defaultSensorTemplate,
   isLoadCellReport,
   nextLoadCellStatus,
@@ -95,6 +101,23 @@ export async function receiveMqttStatus(
     payload &&
     typeof payload === "object" &&
     "type" in payload &&
+    payload.type === "box_command_ack"
+  ) {
+    const ack = boxCommandAckSchema.safeParse(payload);
+    if (!ack.success || ack.data.deviceId !== auth.device.id)
+      return json({ error: "Invalid command acknowledgement" }, 400);
+    let matched = false;
+    const result = await applyStatus(auth, (previous) => {
+      const next = acknowledgeBoxCommand(previous, ack.data);
+      matched = next !== null;
+      return { status: (next ?? previous) as Json, event: null };
+    });
+    return result.ok && !matched ? json({ error: "Command is no longer current" }, 409) : result;
+  }
+  if (
+    payload &&
+    typeof payload === "object" &&
+    "type" in payload &&
     payload.type === "schedule_ack"
   ) {
     const { acknowledgeRtcChannel } = await import("./rtc-ack.server");
@@ -107,6 +130,29 @@ export async function receiveMqttStatus(
       return json({ error: "Device ID does not match the key" }, 403);
     const date = report.scheduledDate ?? zonedNow(auth.timezone, new Date()).date;
     if (report.isTake) {
+      const refill = boxControls(auth.device.last_status)[String(report.compartment)]?.refill;
+      if (
+        refill &&
+        (refill.stage !== "ready" ||
+          !refill.automatic ||
+          refill.date !== date ||
+          refill.id !== report.refillId)
+      )
+        return json(
+          { error: "This refill requires manual confirmation or a current refill reference" },
+          409,
+        );
+      if (refill) {
+        const { boxRound } = await import("./box-control.server");
+        const current = await boxRound(
+          auth.device.id,
+          auth.device.owner_id,
+          report.compartment,
+          date,
+        );
+        if (refill.medicineKey !== refillMedicineKey(current))
+          return json({ error: "The medicines changed after this refill" }, 409);
+      }
       const result = await rtcDb(auth.admin).rpc("confirm_box_compartment", {
         _device_id: auth.device.id,
         _compartment: report.compartment,

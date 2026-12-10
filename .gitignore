@@ -19,6 +19,7 @@ dist-ssr
 # Wrangler / Cloudflare
 .wrangler/
 .dev.vars
+/firmware/carebee_esp8266/config.local.h
 
 # Editor directories and files
 .vscode/*

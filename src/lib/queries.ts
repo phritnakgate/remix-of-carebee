@@ -75,15 +75,13 @@ export function useDoseLogs(ownerIds: string[], from: string, to: string) {
   });
 }
 
-export function useDevices(ownerId: string) {
+export function useDevices(ownerId: string, includeLinked = false) {
   return useQuery({
-    queryKey: ["devices", ownerId],
+    queryKey: includeLinked ? ["devices", ownerId, "accessible"] : ["devices", ownerId],
     queryFn: async (): Promise<Device[]> => {
-      const { data, error } = await supabase
-        .from("devices")
-        .select("*")
-        .eq("owner_id", ownerId)
-        .order("created_at");
+      const query = supabase.from("devices").select("*");
+      if (!includeLinked) query.eq("owner_id", ownerId);
+      const { data, error } = await query.order("created_at");
       if (error) throw error;
       return data;
     },

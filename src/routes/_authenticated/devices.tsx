@@ -9,6 +9,7 @@ import { toast } from "sonner";
 import { ConnectionPill, LastSeen } from "@/components/hardware-status";
 import { EmptyState, PageHeader, SimBadge } from "@/components/med-ui";
 import { MqttSetup } from "@/components/mqtt-setup";
+import { DeviceRefillDialog } from "@/components/device-refill-dialog";
 import { useMqttSession } from "@/lib/mqtt-session";
 import {
   AlertDialog,
@@ -197,6 +198,7 @@ function DeviceCard({
   const hasStatus = isSim || !!device.first_contact_at;
   const rotate = useServerFn(rotateDeviceKey);
   const [rotating, setRotating] = useState(false);
+  const [refillOpen, setRefillOpen] = useState(false);
   const deviceKey = useDeviceKey(device.owner_id, device.id, device.key_prefix);
 
   return (
@@ -300,7 +302,13 @@ function DeviceCard({
       )}
 
       {isSim && canManage && <SimulatorControls device={device} status={status} />}
-      {!isSim && canManage && <MqttSetup deviceId={device.id} ownerId={device.owner_id} />}
+      {!isSim && <>
+        <Button variant="outline" className="mt-4" onClick={() => setRefillOpen(true)}>
+          {t("boxSetupRefill")}
+        </Button>
+        {refillOpen && <DeviceRefillDialog device={device} now={now} onClose={() => setRefillOpen(false)} />}
+        <MqttSetup deviceId={device.id} ownerId={device.owner_id} />
+      </>}
 
       <h4 className="mt-4 text-base font-bold">{t("recentEvents")}</h4>
       {events.length === 0 ? (

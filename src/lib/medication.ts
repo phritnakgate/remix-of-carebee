@@ -183,6 +183,7 @@ export function slotForTime(time: string): TimeSlot {
 }
 
 export interface DeviceStatusPayload {
+  box_control?: import("./box-control").BoxControls;
   rtc_revision?: string;
   rtc_sync_revision?: string;
   rtc_channels?: Record<string, boolean>;

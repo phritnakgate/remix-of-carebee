@@ -8,12 +8,16 @@ export const getRtcSchedule = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     const device = await context.supabase
       .from("devices")
-      .select("id,owner_id")
+      .select("id,owner_id,last_status")
       .eq("id", data.deviceId)
       .eq("mode", "real")
       .maybeSingle();
     if (device.error) throw device.error;
     if (!device.data) throw new Error("Box not accessible");
     const { readRtcSchedule } = await import("./rtc.server");
-    return readRtcSchedule(data.deviceId, device.data.owner_id);
+    const { pendingBoxCommands } = await import("./box-control");
+    return {
+      ...(await readRtcSchedule(data.deviceId, device.data.owner_id)),
+      commands: pendingBoxCommands(device.data.last_status),
+    };
   });

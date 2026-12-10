@@ -9,6 +9,7 @@ export const rtcReportSchema = z
     weight: z.number().finite().min(-10000).max(10000).nullable().optional(),
     isTake: z.boolean(),
     scheduledDate: z.string().date().optional(),
+    refillId: z.string().uuid().optional(),
   })
   .passthrough();
 

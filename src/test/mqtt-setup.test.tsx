@@ -112,7 +112,7 @@ beforeEach(() => {
   }));
   vi.mocked(getMqttDue).mockResolvedValue(due([]));
   vi.mocked(getRtcSchedule).mockResolvedValue({
-    deviceId, timezone: "Asia/Bangkok", revision: "empty", channels: [],
+    deviceId, timezone: "Asia/Bangkok", revision: "empty", channels: [], commands: [],
   });
 });
 
@@ -123,7 +123,7 @@ it("sends six saved RTC channels and resends changed or disabled times after a s
     days: compartment === 1 ? [0,1,2,3,4,5,6] : [],
   }));
   vi.mocked(getRtcSchedule).mockResolvedValue({
-    deviceId, timezone: "Asia/Bangkok", revision: "test-revision", channels,
+    deviceId, timezone: "Asia/Bangkok", revision: "test-revision", channels, commands: [],
   });
   render(<MqttSessionProvider userId="owner">{setupPage()}</MqttSessionProvider>);
   openSettings();
@@ -140,12 +140,41 @@ it("sends six saved RTC channels and resends changed or disabled times after a s
   expect(screen.queryByText("mqttPayload")).not.toBeInTheDocument();
   expect(screen.queryByText("mqttBackgroundTitle")).not.toBeInTheDocument();
   vi.mocked(getRtcSchedule).mockResolvedValue({
-    deviceId, timezone: "Asia/Bangkok", revision: "changed",
+    deviceId, timezone: "Asia/Bangkok", revision: "changed", commands: [],
     channels: channels.map((channel) => ({ ...channel, time: null, days: [] })),
   });
   act(() => { window.dispatchEvent(new Event("carebee-schedule-changed")); });
   await waitFor(() => expect(socket.publish).toHaveBeenCalledTimes(12));
   expect(JSON.parse(socket.publish.mock.calls[6]![1])).toMatchObject({ compartment: 1, time: null });
+});
+
+it("retries pending box commands even when the RTC channel snapshot has not changed", async () => {
+  const socket = fixture();
+  render(<MqttSessionProvider userId="owner">{setupPage()}</MqttSessionProvider>);
+  openSettings();
+  fireEvent.click(screen.getByRole("button", { name: "mqttConnect" }));
+  await waitFor(() => expect(socket.connect).toHaveBeenCalled());
+  socket.connected = true;
+  act(() => { socket.emit("connect"); });
+  await waitFor(() => expect(getRtcSchedule).toHaveBeenCalled());
+  const command = {
+    id: "00000000-0000-4000-8000-000000000010", sequence: 1,
+    type: "confirm_taken" as const, compartment: 1, scheduledDate: date,
+  };
+  vi.mocked(getRtcSchedule).mockResolvedValue({
+    deviceId, timezone: "Asia/Bangkok", revision: "empty", channels: [], commands: [command],
+  });
+  act(() => { window.dispatchEvent(new Event("carebee-schedule-changed")); });
+  await waitFor(() => expect(socket.publish).toHaveBeenCalledTimes(1));
+  expect(JSON.parse(socket.publish.mock.calls[0]![1])).toEqual(command);
+  act(() => { window.dispatchEvent(new Event("carebee-schedule-changed")); });
+  await waitFor(() => expect(socket.publish).toHaveBeenCalledTimes(2));
+  vi.mocked(getRtcSchedule).mockResolvedValue({
+    deviceId, timezone: "Asia/Bangkok", revision: "empty", channels: [], commands: [],
+  });
+  act(() => { window.dispatchEvent(new Event("carebee-schedule-changed")); });
+  await waitFor(() => expect(getRtcSchedule).toHaveBeenCalledTimes(4));
+  expect(socket.publish).toHaveBeenCalledTimes(2);
 });
 
 it("unlocks broker settings if opening the MQTT transport throws before a stream exists", async () => {
@@ -352,7 +381,7 @@ it("sends a manual payload to the configured outgoing topic and displays the inc
     finishReport(true);
   });
   expect(incoming.getByText("mqttMessageProcessed")).toBeInTheDocument();
-  expect(queryClient.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["devices", "owner"] });
+  expect(queryClient.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["devices"] });
   expect(queryClient.invalidateQueries).toHaveBeenCalledWith({
     queryKey: ["device_events", "owner"],
   });
@@ -382,7 +411,7 @@ it("keeps MQTT on another CareBee page, syncs RTC changes once, and closes on pa
     </MqttSessionProvider>,
   );
   vi.mocked(getRtcSchedule).mockResolvedValue({
-    deviceId, timezone: "Asia/Bangkok", revision: "changed",
+    deviceId, timezone: "Asia/Bangkok", revision: "changed", commands: [],
     channels: [{ compartment: 1, time: "16:00", days: [0,1,2,3,4,5,6] }],
   });
   if (typeof tick !== "function") throw new Error("MQTT schedule timer did not start");

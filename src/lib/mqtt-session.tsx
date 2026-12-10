@@ -107,7 +107,7 @@ export function MqttSessionProvider({ userId, children }: { userId: string; chil
   const nextMessageId = useRef(0);
   const sessions = useRef(new Map<string, Session>());
   const restored = useRef(new Set<string>());
-  const devices = useDevices(userId).data;
+  const devices = useDevices(userId, true).data;
   const queryClient = useQueryClient();
   const getDue = useServerFn(getMqttDue);
   const getRtc = useServerFn(getRtcSchedule);
@@ -305,6 +305,9 @@ export function MqttSessionProvider({ userId, children }: { userId: string; chil
           if (settings.rtc) {
             const config = await getRtc({ data: { deviceId }, signal: requests.signal });
             if (!active) return;
+            for (const command of config.commands ?? []) {
+              if (!(await publishMessage(JSON.stringify(command), false))) return;
+            }
             const snapshot = JSON.stringify(config.channels);
             if (snapshot === rtcSnapshot) return;
             for (const channel of config.channels) {
@@ -447,7 +450,8 @@ export function MqttSessionProvider({ userId, children }: { userId: string; chil
                 const accepted = await forward({ data: { deviceId, message }, signal });
                 markReceived(accepted ? "processed" : "notProcessed");
                 if (accepted) {
-                  void queryClient.invalidateQueries({ queryKey: ["devices", userId] });
+                  void checkDue();
+                  void queryClient.invalidateQueries({ queryKey: ["devices"] });
                   void queryClient.invalidateQueries({ queryKey: ["device_events", userId] });
                   void queryClient.invalidateQueries({ queryKey: ["dose_logs"] });
                   void queryClient.invalidateQueries({ queryKey: ["medicines"] });
@@ -512,6 +516,14 @@ export function MqttSessionProvider({ userId, children }: { userId: string; chil
   useEffect(() => {
     const seen = restored.current;
     const restore = () => {
+      if (!devices) return;
+      const accessible = new Set(devices.map((device) => device.id));
+      for (const deviceId of sessions.current.keys()) {
+        if (!accessible.has(deviceId)) {
+          stopSession(deviceId);
+          seen.delete(deviceId);
+        }
+      }
       for (const device of devices ?? []) {
         if (device.mode !== "real" || seen.has(device.id)) continue;
         seen.add(device.id);
@@ -522,7 +534,7 @@ export function MqttSessionProvider({ userId, children }: { userId: string; chil
     restore();
     window.addEventListener("pageshow", restore);
     return () => window.removeEventListener("pageshow", restore);
-  }, [connect, devices]);
+  }, [connect, devices, stopSession]);
 
   return (
     <Context.Provider
