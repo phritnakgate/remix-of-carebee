@@ -132,6 +132,7 @@ struct ScaleState {
   ScaleCalibration calibration = {};
   float grams = NAN;
   float baseline = NAN;
+  float refillLoadedGrams = NAN;
   float emptyGrams = NAN;
   float emptyTolerance = NAN;
   String refillId;
@@ -366,6 +367,15 @@ void saveReminderBaseline(int index, const String& date) {
 void restoreReminderBaselines() {
   for (int i = 0; i < 6; ++i) {
     if (!active[i]) continue;
+    const auto& scale = scaleState[i];
+    if (scale.refillReady && scale.refillDate == fired[i]) {
+      // Recover the original refill reference even if an older firmware
+      // persisted an unavailable live reading when the alarm fired.
+      scaleState[i].baseline = scale.refillLoadedGrams;
+      logOutput.printf("[Pickup] ch=%d restored refill baseline=%.3f\n",
+                       i + 1, scaleState[i].baseline);
+      continue;
+    }
     const String key = "baseline" + String(i);
     JsonDocument record;
     if (!deserializeJson(record, prefs.getString(key.c_str(), "")) &&
@@ -543,6 +553,7 @@ void finishWebCapture(int i, float mean, float rawSpread, const char* failure = 
     scale.refillId = webCaptureCommand["refillId"].as<String>();
     scale.refillDate = webCaptureCommand["scheduledDate"].as<String>();
     scale.refillReady = !emptyCapture;
+    scale.refillLoadedGrams = emptyCapture ? NAN : grams;
     scale.automaticPickup = automatic;
     scale.testOnly = webCaptureCommand["testOnly"] | false;
     scale.testCompleted = false;
@@ -592,6 +603,7 @@ void restoreWebRefills() {
     scale.refillId = refill["id"].as<String>();
     scale.refillDate = refill["date"].as<String>();
     scale.refillReady = false;
+    scale.refillLoadedGrams = NAN;
     scale.automaticPickup = false;
     scale.testOnly = refill["testOnly"] | false;
     scale.testCompleted = refill["testCompleted"] | false;
@@ -603,6 +615,7 @@ void restoreWebRefills() {
       const float minimumDrop = decodePickupFloat(refill["minimumDropBits"]);
       if (isfinite(minimumDrop) && minimumDrop > 0) scale.calibration.pickupGrams = minimumDrop;
       scale.refillReady = refill["ready"] | false;
+      scale.refillLoadedGrams = decodePickupFloat(refill["loadedBits"]);
       scale.automaticPickup = refill["automatic"] | false;
     }
     if (!scale.refillReady) active[i] = false;
@@ -1303,8 +1316,10 @@ void loop() {
     if (alarmMinute == now.hour() * 60 + now.minute() &&
         (testing || (days[i] & (1 << now.dayOfTheWeek()))) && fired[i] != date) {
       if (scale.refillId.length() && scale.refillDate == date && !scale.refillReady) continue;
-      scale.baseline = scale.lastStable && millis() - scale.lastStable <= 3000 &&
-                       targetScale != i ? scale.stableGrams : NAN;
+      scale.baseline = alarmPickupBaseline(
+        scale.refillReady && scale.refillDate == date, scale.refillLoadedGrams,
+        scale.lastStable && millis() - scale.lastStable <= 3000 && targetScale != i,
+        scale.stableGrams);
       // Store the dated reference before marking the reminder as fired.
       saveReminderBaseline(i, date);
       fired[i] = date;

@@ -3,6 +3,18 @@
 #include <stdio.h>
 
 int main() {
+  // Regression: a saved full-tray reading survives motion at alarm time.
+  const float refillLoaded = 0.470f;
+  const float alarmReference = alarmPickupBaseline(true, refillLoaded, false, NAN);
+  assert(alarmReference == refillLoaded);
+  assert(alarmPickupBaseline(true, refillLoaded, true, 0.10f) == refillLoaded);
+  assert(isnan(alarmPickupBaseline(true, NAN, true, 0.10f)));
+  assert(isnan(alarmPickupBaseline(false, refillLoaded, false, NAN)));
+  assert(alarmPickupBaseline(false, refillLoaded, true, 0.42f) == 0.42f);
+  assert(!completeTrayPickup(alarmReference, 0.10f, -0.070f, 0.1f, 0.05f));
+  assert(completeTrayPickup(alarmReference, -0.069f, -0.070f, 0.1f, 0.05f));
+  assert(completeTrayPickup(alarmReference, -0.076f, -0.070f, 0.1f, 0.05f));
+
   // An offset empty reading is expected after calibration and is recorded.
   const float empty = 0.35f;
   const float tolerance = 0.10f;
