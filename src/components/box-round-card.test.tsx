@@ -24,12 +24,19 @@ const doses = ["Ome", "Zinc"].map((name, index) => ({
   medicine: { id: String(index), name, device_id: device.id, pills_per_dose: 1, color: "blue" },
   schedule: { id: "schedule-" + index, dose_time: "08:00", box_slot: "morning_before" },
 })) as Dose[];
-function mount(box = device, rows = doses) {
+function mount(box = device, rows = doses, refillOnly = false) {
   return render(
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { mutations: { retry: false } } })}
     >
-      <BoxRoundCard device={box} compartment={1} date="2026-12-10" doses={rows} />
+      <BoxRoundCard
+        device={box}
+        compartment={1}
+        date="2026-12-10"
+        doses={rows}
+        now={new Date(2026, 11, 10, 10)}
+        refillOnly={refillOnly}
+      />
     </QueryClientProvider>,
   );
 }
@@ -39,10 +46,10 @@ beforeEach(() => {
   vi.mocked(confirmBoxRound).mockResolvedValue({ confirmed: 2 });
   vi.mocked(setBoxRefill).mockResolvedValue({ refillId: "00000000-0000-4000-8000-000000000002" });
 });
-it("allows testing an already taken round today without confirming it again", async () => {
+it.each(["taken", "missed"] as const)("allows testing a %s round today", async (status) => {
   mount(
     device,
-    doses.map((dose) => ({ ...dose, status: "taken" })),
+    doses.map((dose) => ({ ...dose, status })),
   );
   fireEvent.click(screen.getByRole("button", { name: "boxRefill" }));
   fireEvent.click(screen.getByRole("checkbox", { name: /boxTestToday/ }));
@@ -91,15 +98,41 @@ it("stops an active hardware test using its session id", async () => {
     }),
   );
 });
-it("shows all medicines and confirms the whole round with one server action", async () => {
-  mount();
-  expect(screen.getByText("Ome")).toBeInTheDocument();
-  expect(screen.getByText("Zinc")).toBeInTheDocument();
-  expect(screen.getAllByRole("button", { name: "boxMarkAllTaken" })).toHaveLength(1);
-  fireEvent.click(screen.getByRole("button", { name: "boxMarkAllTaken" }));
+it.each(["pending", "missed"] as const)(
+  "confirms the whole %s round with one server action",
+  async (status) => {
+    mount(
+      device,
+      doses.map((dose) => ({ ...dose, status })),
+      status === "missed",
+    );
+    expect(screen.getByText("Ome")).toBeInTheDocument();
+    expect(screen.getByText("Zinc")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "boxMarkAllTaken" })).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "boxMarkAllTaken" }));
+    await waitFor(() =>
+      expect(confirmBoxRound).toHaveBeenCalledWith({
+        data: { deviceId: device.id, compartment: 1, date: "2026-12-10" },
+      }),
+    );
+  },
+);
+it("defaults a missed refill to tomorrow and lets the user select a later date", async () => {
+  mount(
+    device,
+    doses.map((dose) => ({ ...dose, status: "missed" })),
+    true,
+  );
+  const date = screen.getByLabelText("refillForDate");
+  expect(date).toHaveAttribute("min", "2026-12-11");
+  expect(date).toHaveValue("2026-12-11");
+  fireEvent.change(date, { target: { value: "2026-12-10" } });
+  expect(date).toHaveValue("2026-12-11");
+  fireEvent.change(date, { target: { value: "2026-12-12" } });
+  fireEvent.click(screen.getByRole("button", { name: "refillCaptureEmpty" }));
   await waitFor(() =>
-    expect(confirmBoxRound).toHaveBeenCalledWith({
-      data: { deviceId: device.id, compartment: 1, date: "2026-12-10" },
+    expect(setBoxRefill).toHaveBeenCalledWith({
+      data: expect.objectContaining({ date: "2026-12-12", testOnly: false }),
     }),
   );
 });

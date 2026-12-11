@@ -1,8 +1,8 @@
 import type { Json } from "@/integrations/supabase/types";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { boxControls, type BoxControls } from "./box-control";
-import { readSchedule, scheduleCompartment } from "./medication";
-import { zonedNow } from "./device-api";
+import { doseStatus, readSchedule, scheduleCompartment } from "./medication";
+import { timeToMinutes, zonedNow } from "./device-api";
 
 export async function boxRound(
   deviceId: string,
@@ -25,6 +25,14 @@ export async function boxRound(
   );
   const weekday = new Date(date + "T12:00:00Z").getUTCDay();
   const timezone = profile.data?.timezone || "Asia/Bangkok";
+  const now = new Date();
+  const local = zonedNow(timezone, now);
+  const localNow = new Date(
+    Date.parse(local.date + "T00:00:00Z") +
+      local.minutes * 60_000 +
+      local.second * 1000 +
+      now.getMilliseconds(),
+  );
   return (schedules.data ?? [])
     .map(readSchedule)
     .filter((schedule) => {
@@ -46,11 +54,18 @@ export async function boxRound(
               Number(schedule.dose_time.slice(3, 5)) * 60)
       );
     })
-    .map((schedule) => ({
-      medicine: medicines.get(schedule.medicine_id)!,
-      schedule,
-      log: logs.data?.find((log) => log.schedule_id === schedule.id),
-    }));
+    .map((schedule) => {
+      const log = logs.data?.find((log) => log.schedule_id === schedule.id);
+      const scheduledAt = new Date(
+        Date.parse(date + "T00:00:00Z") + timeToMinutes(schedule.dose_time) * 60_000,
+      );
+      return {
+        medicine: medicines.get(schedule.medicine_id)!,
+        schedule,
+        log,
+        status: doseStatus(scheduledAt, !!log, localNow),
+      };
+    });
 }
 
 export async function validateRefillDate(ownerId: string, date: string) {

@@ -2,7 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { rtcDb } from "./rtc-db";
-import { refillMedicineKey, type BoxCommand } from "./box-control";
+import { isMissedBoxRound, refillMedicineKey, type BoxCommand } from "./box-control";
 
 const roundSchema = z.object({
   deviceId: z.string().uuid(),
@@ -97,18 +97,8 @@ export const setBoxRefill = createServerFn({ method: "POST" })
       await import("./box-control.server");
     const ownerId = device.data.owner_id;
     const today = await validateRefillDate(ownerId, data.date);
-    const doses = await boxRound(data.deviceId, ownerId, data.compartment, data.date);
-    const medicineKey = refillMedicineKey(doses);
-    if (!doses.length) throw new Error("BOX_NO_ROUND");
-    const alreadyTaken = doses.every((dose) => dose.log);
-    if (data.testOnly && (data.date !== today || !alreadyTaken))
-      throw new Error("BOX_TEST_REQUIRES_TAKEN");
+    if (data.testOnly && data.date !== today) throw new Error("BOX_TEST_REQUIRES_CLOSED_ROUND");
     if (data.testOnly && !data.testTime) throw new Error("BOX_TEST_TIME_REQUIRED");
-    if (!data.testOnly && alreadyTaken) throw new Error("REFILL_ROUND_TAKEN");
-    if (data.action === "start" && data.date > today) {
-      const current = await boxRound(data.deviceId, ownerId, data.compartment, today);
-      if (current.some((dose) => !dose.log)) throw new Error("REFILL_PREVIOUS_PENDING");
-    }
     const commandId = crypto.randomUUID();
     const refillId = data.action === "start" ? crypto.randomUUID() : data.refillId;
     await updateBoxControls(data.deviceId, async (controls) => {
@@ -116,6 +106,22 @@ export const setBoxRefill = createServerFn({ method: "POST" })
       const channel = controls[key] ?? {};
       if (channel.command && channel.command.id !== channel.acknowledgedId && !channel.error)
         throw new Error("BOX_COMMAND_PENDING");
+      const doses = await boxRound(data.deviceId, ownerId, data.compartment, data.date);
+      if (!doses.length) throw new Error("BOX_NO_ROUND");
+      const alreadyTaken = doses.every((dose) => dose.log);
+      const missed = isMissedBoxRound(doses);
+      if (data.testOnly) {
+        if (!alreadyTaken && !missed) throw new Error("BOX_TEST_REQUIRES_CLOSED_ROUND");
+      } else {
+        if (alreadyTaken) throw new Error("REFILL_ROUND_TAKEN");
+        if (missed) throw new Error("REFILL_ROUND_MISSED");
+      }
+      if (data.action === "start" && data.date > today) {
+        const current = await boxRound(data.deviceId, ownerId, data.compartment, today);
+        if (current.some((dose) => !dose.log) && !isMissedBoxRound(current))
+          throw new Error("REFILL_PREVIOUS_PENDING");
+      }
+      const medicineKey = refillMedicineKey(doses);
       if (data.action === "start" && channel.refill) {
         if (
           channel.refill.date !== data.date ||
@@ -127,7 +133,8 @@ export const setBoxRefill = createServerFn({ method: "POST" })
             data.compartment,
             channel.refill.date,
           );
-          if (previous.some((dose) => !dose.log)) throw new Error("REFILL_PREVIOUS_PENDING");
+          if (previous.some((dose) => !dose.log) && !isMissedBoxRound(previous))
+            throw new Error("REFILL_PREVIOUS_PENDING");
         }
       }
       if (data.action === "finish" && channel.refill?.medicineKey !== medicineKey)

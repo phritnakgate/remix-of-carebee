@@ -4,8 +4,8 @@ import { useServerFn } from "@tanstack/react-start";
 import { Check, PackagePlus } from "lucide-react";
 import { toast } from "sonner";
 import type { Device, Dose } from "@/lib/medication";
-import { scheduleSlotLabel } from "@/lib/medication";
-import { boxControls, refillMedicineKey } from "@/lib/box-control";
+import { doseStatus, scheduleSlotLabel } from "@/lib/medication";
+import { boxControls, isMissedBoxRound, refillMedicineKey } from "@/lib/box-control";
 import { confirmBoxRound, setBoxRefill } from "@/lib/box-control.functions";
 import { useI18n, type DictKey } from "@/lib/i18n";
 import { useMqttSession } from "@/lib/mqtt-session";
@@ -20,10 +20,11 @@ const errors: Record<string, DictKey> = {
   BOX_NO_ROUND: "refillNoRound",
   REFILL_DATE_INVALID: "refillDateInvalid",
   REFILL_ROUND_TAKEN: "refillRoundTaken",
+  REFILL_ROUND_MISSED: "refillRoundMissed",
   REFILL_PREVIOUS_PENDING: "refillPreviousPending",
   REFILL_EMPTY_REQUIRED: "refillEmptyRequired",
   REFILL_MEDICINES_CHANGED: "refillMedicinesChanged",
-  BOX_TEST_REQUIRES_TAKEN: "boxTestRequiresTaken",
+  BOX_TEST_REQUIRES_CLOSED_ROUND: "boxTestRequiresClosedRound",
   BOX_TEST_NOT_CURRENT: "boxTestNotCurrent",
   BOX_TEST_TIME_REQUIRED: "boxTestTimeRequired",
 };
@@ -49,12 +50,14 @@ export function BoxRoundCard({
   compartment,
   date,
   doses,
+  now,
   refillOnly = false,
 }: {
   device: Device;
   compartment: number;
   date: string;
   doses: Dose[];
+  now: Date;
   refillOnly?: boolean;
 }) {
   const { t } = useI18n();
@@ -64,9 +67,16 @@ export function BoxRoundCard({
   const refill = useServerFn(setBoxRefill);
   const channel = boxControls(device.last_status)[String(compartment)];
   const allTaken = doses.every((dose) => dose.status === "taken");
-  const [testOnly, setTestOnly] = useState(
+  const missed = isMissedBoxRound(
+    doses.map((dose) => ({
+      status: dose.status === "partial" ? doseStatus(dose.scheduledAt, false, now) : dose.status,
+    })),
+  );
+  const canTest = allTaken || missed;
+  const [testSelected, setTestSelected] = useState(
     channel?.refill?.testOnly === true && channel.refill.date === date,
   );
+  const testOnly = canTest && testSelected;
   const [testTime, setTestTime] = useState(() => {
     if (channel?.refill?.testOnly && channel.refill.testTime) return channel.refill.testTime;
     const next = new Date(Date.now() + 3 * 60_000);
@@ -80,23 +90,27 @@ export function BoxRoundCard({
     channel?.refill?.stage !== "ready" && channel?.refill?.automatic === true,
   );
   const currentRefill = channel?.refill;
-  const targetDate =
-    refillDate ||
-    (testOnly
-      ? date
-      : currentRefill && currentRefill.stage !== "ready"
-        ? currentRefill.date
-        : allTaken
-          ? nextDate(date)
-          : date);
-  const filling = currentRefill?.date === targetDate ? currentRefill : undefined;
+  const minRefillDate = canTest ? nextDate(date) : date;
+  const savedRefillDate =
+    currentRefill && !currentRefill.testOnly && currentRefill.stage !== "ready"
+      ? currentRefill.date
+      : "";
+  const selectedDate = refillDate || savedRefillDate;
+  const targetDate = testOnly ? date : selectedDate >= minRefillDate ? selectedDate : minRefillDate;
+  const filling =
+    currentRefill?.date === targetDate && !!currentRefill.testOnly === testOnly
+      ? currentRefill
+      : undefined;
   const hardwareTest =
     currentRefill?.testOnly && currentRefill.date === date && currentRefill.stage === "ready";
   const testFinished = hardwareTest && currentRefill.testResult !== "waiting";
+  const stopTest = hardwareTest && !testFinished;
   const pending =
     !!channel?.command && channel.command.id !== channel.acknowledgedId && !channel.error;
   const confirmation =
-    channel?.command?.type === "confirm_taken" && channel.command.scheduledDate === date
+    channel?.command?.type === "confirm_taken" &&
+    !channel.command.testOnly &&
+    channel.command.scheduledDate === date
       ? channel
       : undefined;
   function refresh() {
@@ -115,12 +129,12 @@ export function BoxRoundCard({
           deviceId: device.id,
           compartment,
           date,
-          ...(hardwareTest ? { testRefillId: currentRefill.id } : {}),
+          ...(stopTest ? { testRefillId: currentRefill.id } : {}),
         },
       }),
     onSuccess: () => {
       refresh();
-      toast.success(t(hardwareTest ? "boxTestStopQueued" : "boxRoundConfirmed"));
+      toast.success(t(stopTest ? "boxTestStopQueued" : "boxRoundConfirmed"));
     },
     onError: failed,
   });
@@ -147,13 +161,13 @@ export function BoxRoundCard({
     ? "taken"
     : doses.some((dose) => dose.status === "partial")
       ? "partial"
-      : doses.some((dose) => dose.status === "missed")
+      : missed
         ? "missed"
         : "pending";
   const connected = connections[device.id]?.state === "connected";
   const recipeChanged =
     currentRefill?.date === date && currentRefill.medicineKey !== refillMedicineKey(doses);
-  const alreadyFilled = filling?.stage === "ready" && !allTaken && !recipeChanged && !testOnly;
+  const alreadyFilled = filling?.stage === "ready" && !recipeChanged && !testOnly;
   return (
     <article className="space-y-3 rounded-2xl border bg-card p-3 shadow-soft sm:p-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -191,21 +205,22 @@ export function BoxRoundCard({
           </li>
         ))}
       </ul>
-      {(!refillOnly || hardwareTest) && (
+      {(!refillOnly || stopTest || missed) && (
         <div className="flex flex-wrap gap-2">
           <Button
             variant="success"
             disabled={
               confirm.isPending ||
-              (hardwareTest ? testFinished : allTaken && !!confirmation && !confirmation.error)
+              capture.isPending ||
+              (stopTest ? pending : allTaken && !!confirmation && !confirmation.error)
             }
             onClick={() => {
-              if (window.confirm(t(hardwareTest ? "boxTestStopPrompt" : "boxConfirmAllPrompt")))
+              if (window.confirm(t(stopTest ? "boxTestStopPrompt" : "boxConfirmAllPrompt")))
                 confirm.mutate();
             }}
           >
             <Check aria-hidden />
-            {t(hardwareTest ? "boxTestStop" : allTaken ? "boxSyncConfirmation" : "boxMarkAllTaken")}
+            {t(stopTest ? "boxTestStop" : allTaken ? "boxSyncConfirmation" : "boxMarkAllTaken")}
           </Button>
           {!refillOnly && (
             <Button variant="outline" onClick={() => setShowRefill(!showRefill)}>
@@ -256,15 +271,14 @@ export function BoxRoundCard({
       )}
       {showRefill && (
         <div className="space-y-3 rounded-xl border bg-muted/30 p-3">
-          {allTaken && (
+          {canTest && (
             <label className="flex items-start gap-2 text-sm font-medium">
               <input
                 type="checkbox"
                 checked={testOnly}
                 disabled={pending || capture.isPending}
                 onChange={(event) => {
-                  setTestOnly(event.target.checked);
-                  setRefillDate(event.target.checked ? date : "");
+                  setTestSelected(event.target.checked);
                   setAutomatic(event.target.checked);
                 }}
                 className="mt-1"
@@ -295,13 +309,16 @@ export function BoxRoundCard({
             <input
               aria-label={t("refillForDate")}
               type="date"
-              min={date}
+              min={testOnly ? date : minRefillDate}
               value={targetDate}
               disabled={testOnly || pending || capture.isPending}
               onChange={(event) => setRefillDate(event.target.value)}
               className="ml-2 rounded-md border bg-background px-2 py-1"
             />
           </label>
+          {missed && !testOnly && (
+            <p className="text-sm text-muted-foreground">{t("refillRoundMissed")}</p>
+          )}
           <p className="text-sm text-muted-foreground">{t("refillEmptyInstructions")}</p>
           <details className="space-y-3 rounded-lg border p-3">
             <summary className="cursor-pointer text-sm font-medium">

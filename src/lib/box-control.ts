@@ -1,6 +1,13 @@
 import { z } from "zod";
-import type { DeviceStatusPayload, Dose } from "./medication";
+import type { DeviceStatusPayload, Dose, DoseStatus } from "./medication";
 import { scheduleCompartment } from "./medication";
+
+export function isMissedBoxRound(doses: ReadonlyArray<{ status: DoseStatus }>) {
+  return (
+    doses.some((dose) => dose.status === "missed") &&
+    doses.every((dose) => dose.status === "taken" || dose.status === "missed")
+  );
+}
 
 export const boxCommandSchema = z.object({
   id: z.string().uuid(),

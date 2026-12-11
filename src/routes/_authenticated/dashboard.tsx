@@ -192,11 +192,12 @@ function Dashboard() {
                     <h3 className="text-xl font-bold">{device.name}</h3>
                     {rounds.map((group) => (
                       <BoxRoundCard
-                        key={group.compartment}
+                        key={`${group.compartment}/${group.date}`}
                         device={device}
                         compartment={group.compartment!}
                         date={group.date}
                         doses={group.doses}
+                        now={now}
                       />
                     ))}
                   </section>

@@ -67,6 +67,7 @@ export function DeviceRefillDialog({
             compartment={compartment}
             date={round.date}
             doses={round.doses}
+            now={now}
             refillOnly
           />
         ) : (
