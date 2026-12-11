@@ -239,8 +239,22 @@ export function MqttSessionProvider({ userId, children }: { userId: string; chil
       const sent = new Set<string>();
       const pendingPublishes = new Set<() => void>();
       const requests = new AbortController();
-      let incoming = Promise.resolve();
-      let queuedReports = 0;
+      const priorityReports: Array<() => Promise<void>> = [];
+      const routineReports: Array<() => Promise<void>> = [];
+      let forwardingReports = false;
+
+      async function forwardQueuedReports() {
+        if (forwardingReports) return;
+        forwardingReports = true;
+        try {
+          while (priorityReports.length || routineReports.length) {
+            const next = priorityReports.shift() ?? routineReports.shift();
+            await next?.();
+          }
+        } finally {
+          forwardingReports = false;
+        }
+      }
 
       function setState(state: MqttConnection["state"], failed = false) {
         setConnections((previous) => ({ ...previous, [deviceId]: { settings, state, failed } }));
@@ -416,7 +430,32 @@ export function MqttSessionProvider({ userId, children }: { userId: string; chil
             const oversize = payload.length > 8192;
             const message = payload.toString("utf8", 0, 8192);
             const test = !oversize && isMqttTestMessage(message);
-            const queueFull = queuedReports >= 32;
+            let report:
+              | {
+                  type?: unknown;
+                  deviceId?: unknown;
+                  isTake?: unknown;
+                  compartment?: unknown;
+                  scheduledDate?: unknown;
+                  refillId?: unknown;
+                }
+              | undefined;
+            if (!packet.retain && !oversize) {
+              try {
+                report = JSON.parse(message);
+              } catch {
+                // The traffic viewer also supports plain-text PoC messages.
+              }
+            }
+            const priority =
+              report?.isTake === true ||
+              report?.type === "box_command_ack" ||
+              report?.type === "box_test_result" ||
+              report?.type === "intake_partial" ||
+              report?.type === "schedule_ack";
+            const queue = priority ? priorityReports : routineReports;
+            // Keep room for confirmations when routine scale reports arrive in bursts.
+            const queueFull = queue.length >= (priority ? 32 : 24);
             const markReceived = recordTraffic(
               deviceId,
               "incoming",
@@ -432,19 +471,14 @@ export function MqttSessionProvider({ userId, children }: { userId: string; chil
               test,
             );
             if (packet.retain || oversize) return;
-            try {
-              const request = JSON.parse(message);
-              if (
-                settings.rtc &&
-                request.type === "schedule_request" &&
-                request.deviceId === deviceId
-              ) {
-                rtcSnapshot = "";
-                void checkDue();
-                return;
-              }
-            } catch {
-              // The traffic viewer also supports plain-text PoC messages.
+            if (
+              settings.rtc &&
+              report?.type === "schedule_request" &&
+              report.deviceId === deviceId
+            ) {
+              rtcSnapshot = "";
+              void checkDue();
+              return;
             }
             if (test) {
               setTestContacts((previous) =>
@@ -453,9 +487,7 @@ export function MqttSessionProvider({ userId, children }: { userId: string; chil
               return;
             }
             if (queueFull) return;
-            queuedReports += 1;
-            // Preserve sensor ordering without holding up MQTT acknowledgements or keepalives.
-            incoming = incoming.then(async () => {
+            queue.push(async () => {
               try {
                 if (requests.signal.aborted) {
                   markReceived("notProcessed");
@@ -465,14 +497,8 @@ export function MqttSessionProvider({ userId, children }: { userId: string; chil
                 const accepted = await forward({ data: { deviceId, message }, signal });
                 markReceived(accepted ? "processed" : "notProcessed");
                 if (accepted) {
-                  void checkDue();
-                  void queryClient.invalidateQueries({ queryKey: ["devices"] });
-                  void queryClient.invalidateQueries({ queryKey: ["device_events", userId] });
-                  void queryClient.invalidateQueries({ queryKey: ["dose_logs"] });
-                  void queryClient.invalidateQueries({ queryKey: ["medicines"] });
-                  if (settings.rtc) {
+                  if (settings.rtc && report) {
                     try {
-                      const report = JSON.parse(message);
                       if (report.deviceId === deviceId && report.type === "box_test_result") {
                         await publishMessage(
                           JSON.stringify({
@@ -506,16 +532,20 @@ export function MqttSessionProvider({ userId, children }: { userId: string; chil
                         );
                       }
                     } catch {
-                      // Non-JSON traffic does not have an application acknowledgement.
+                      // A failed application acknowledgement can be sent again on retry.
                     }
                   }
+                  void checkDue();
+                  void queryClient.invalidateQueries({ queryKey: ["devices"] });
+                  void queryClient.invalidateQueries({ queryKey: ["device_events", userId] });
+                  void queryClient.invalidateQueries({ queryKey: ["dose_logs"] });
+                  void queryClient.invalidateQueries({ queryKey: ["medicines"] });
                 }
               } catch {
                 markReceived("notProcessed");
-              } finally {
-                queuedReports -= 1;
               }
             });
+            void forwardQueuedReports();
           });
           socket.once("connect", () => {
             subscribeTimer = window.setTimeout(() => {

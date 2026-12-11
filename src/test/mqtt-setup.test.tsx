@@ -155,6 +155,53 @@ it("sends six saved RTC channels and resends changed or disabled times after a s
   expect(JSON.parse(socket.publish.mock.calls[6]![1])).toMatchObject({ compartment: 1, time: null });
 });
 
+it("forwards an intake ahead of queued weight reports and sends its acknowledgement", async () => {
+  const socket = fixture();
+  let finishFirst: (accepted: boolean) => void = () => {};
+  vi.mocked(forwardMqttSensor)
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishFirst = resolve;
+        }),
+    )
+    .mockResolvedValue(true);
+  render(<MqttSessionProvider userId="owner">{setupPage()}</MqttSessionProvider>);
+  openSettings();
+  fireEvent.click(screen.getByRole("button", { name: "mqttConnect" }));
+  await waitFor(() => expect(socket.connect).toHaveBeenCalled());
+  socket.connected = true;
+  act(() => {
+    socket.emit("connect");
+  });
+  await waitFor(() => expect(getRtcSchedule).toHaveBeenCalled());
+
+  const first = { deviceId, compartment: 1, weight: 0.4, isTake: false };
+  const second = { ...first, compartment: 2 };
+  const intake = { ...first, weight: 0, isTake: true, scheduledDate: date };
+  act(() => {
+    for (const report of [first, second, intake]) {
+      socket.emit("message", sensorTopic, Buffer.from(JSON.stringify(report)), { retain: false });
+    }
+  });
+  expect(forwardMqttSensor).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    finishFirst(true);
+  });
+  await waitFor(() => expect(forwardMqttSensor).toHaveBeenCalledTimes(3));
+  [first, intake, second].forEach((report, index) => {
+    expect(forwardMqttSensor).toHaveBeenNthCalledWith(
+      index + 1,
+      expect.objectContaining({ data: { deviceId, message: JSON.stringify(report) } }),
+    );
+  });
+  expect(socket.publish.mock.calls.map(([, payload]) => JSON.parse(payload))).toContainEqual({
+    type: "intake_ack",
+    compartment: 1,
+    scheduledDate: date,
+  });
+});
+
 it("retries pending box commands even when the RTC channel snapshot has not changed", async () => {
   const socket = fixture();
   render(<MqttSessionProvider userId="owner">{setupPage()}</MqttSessionProvider>);
