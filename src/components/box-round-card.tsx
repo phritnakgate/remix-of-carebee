@@ -86,9 +86,7 @@ export function BoxRoundCard({
   const [refillDate, setRefillDate] = useState("");
   const [tolerance, setTolerance] = useState(channel?.refill?.tolerance ?? 0.05);
   const [minimumDrop, setMinimumDrop] = useState(channel?.refill?.minimumDrop ?? 0.1);
-  const [automatic, setAutomatic] = useState(
-    channel?.refill?.stage !== "ready" && channel?.refill?.automatic === true,
-  );
+  const [automaticOverride, setAutomaticOverride] = useState<boolean>();
   const currentRefill = channel?.refill;
   const minRefillDate = canTest ? nextDate(date) : date;
   const savedRefillDate =
@@ -101,6 +99,8 @@ export function BoxRoundCard({
     currentRefill?.date === targetDate && !!currentRefill.testOnly === testOnly
       ? currentRefill
       : undefined;
+  const savedAutomatic = filling?.stage !== "ready" ? filling?.automatic : undefined;
+  const automatic = automaticOverride ?? savedAutomatic ?? true;
   const hardwareTest =
     currentRefill?.testOnly && currentRefill.date === date && currentRefill.stage === "ready";
   const testFinished = hardwareTest && currentRefill.testResult !== "waiting";
@@ -279,7 +279,7 @@ export function BoxRoundCard({
                 disabled={pending || capture.isPending}
                 onChange={(event) => {
                   setTestSelected(event.target.checked);
-                  setAutomatic(event.target.checked);
+                  setAutomaticOverride(undefined);
                 }}
                 className="mt-1"
               />
@@ -312,7 +312,10 @@ export function BoxRoundCard({
               min={testOnly ? date : minRefillDate}
               value={targetDate}
               disabled={testOnly || pending || capture.isPending}
-              onChange={(event) => setRefillDate(event.target.value)}
+              onChange={(event) => {
+                setRefillDate(event.target.value);
+                setAutomaticOverride(undefined);
+              }}
               className="ml-2 rounded-md border bg-background px-2 py-1"
             />
           </label>
@@ -359,7 +362,7 @@ export function BoxRoundCard({
               type="checkbox"
               checked={automatic}
               disabled={pending || capture.isPending}
-              onChange={(event) => setAutomatic(event.target.checked)}
+              onChange={(event) => setAutomaticOverride(event.target.checked)}
               className="mt-1"
             />
             <span>

@@ -136,22 +136,52 @@ it("defaults a missed refill to tomorrow and lets the user select a later date",
     }),
   );
 });
-it("starts refill with automatic weight confirmation off and requires a device response", async () => {
-  mount();
-  fireEvent.click(screen.getByRole("button", { name: "boxRefill" }));
-  expect(screen.getByRole("checkbox")).not.toBeChecked();
-  fireEvent.click(screen.getByRole("button", { name: "refillCaptureEmpty" }));
-  await waitFor(() =>
-    expect(setBoxRefill).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        action: "start",
-        automatic: false,
-        compartment: 1,
-        date: "2026-12-10",
+it.each([true, false])(
+  "starts with automatic confirmation checked and submits the chosen value %s",
+  async (automatic) => {
+    mount();
+    fireEvent.click(screen.getByRole("button", { name: "boxRefill" }));
+    const checkbox = screen.getByRole("checkbox", { name: /refillAutomaticChoice/ });
+    expect(checkbox).toBeChecked();
+    if (!automatic) fireEvent.click(checkbox);
+    fireEvent.click(screen.getByRole("button", { name: "refillCaptureEmpty" }));
+    await waitFor(() =>
+      expect(setBoxRefill).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          action: "start",
+          automatic,
+          compartment: 1,
+          date: "2026-12-10",
+        }),
       }),
-    }),
-  );
-  expect(screen.queryByRole("button", { name: "refillFinish" })).not.toBeInTheDocument();
+    );
+    expect(screen.queryByRole("button", { name: "refillFinish" })).not.toBeInTheDocument();
+  },
+);
+it("keeps automatic confirmation off when resuming a manual refill", () => {
+  mount({
+    ...device,
+    last_status: {
+      box_control: {
+        "1": {
+          refill: {
+            id: "00000000-0000-4000-8000-000000000002",
+            date: "2026-12-10",
+            stage: "empty_ready",
+            tolerance: 0.05,
+            automatic: false,
+            medicineKey: "[]",
+          },
+        },
+      },
+    },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "boxRefill" }));
+  const checkbox = screen.getByRole("checkbox", { name: /refillAutomaticChoice/ });
+  expect(checkbox).not.toBeChecked();
+  expect(screen.getByRole("button", { name: "refillFinish" })).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("refillForDate"), { target: { value: "2026-12-11" } });
+  expect(checkbox).toBeChecked();
 });
 it("distinguishes a saved confirmation from acknowledgement by the actual box", () => {
   mount({
