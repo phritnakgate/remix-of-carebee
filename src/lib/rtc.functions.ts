@@ -10,6 +10,7 @@ export const getRtcSchedule = createServerFn({ method: "POST" })
       .from("devices")
       .select("id,owner_id,last_status")
       .eq("id", data.deviceId)
+      .eq("owner_id", context.userId)
       .eq("mode", "real")
       .maybeSingle();
     if (device.error) throw device.error;

@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { PartyPopper, Pill, Plus } from "lucide-react";
 import { toast } from "sonner";
@@ -18,6 +19,7 @@ import { Progress } from "@/components/ui/progress";
 import { useActiveBox } from "@/lib/active-box";
 import { useI18n } from "@/lib/i18n";
 import { scheduleFood, scheduleSlotLabel, summarize, toDateKey, type Dose } from "@/lib/medication";
+import { ownProfileQuery } from "@/lib/profile-query";
 import { useConfirmDose, useDevices, useDoses, useNow, useUndoDose } from "@/lib/queries";
 
 export const Route = createFileRoute("/_authenticated/dashboard")({
@@ -41,7 +43,8 @@ export const Route = createFileRoute("/_authenticated/dashboard")({
 function Dashboard() {
   const { t } = useI18n();
   const longDate = useLongDate();
-  const { ownerId, userId, isOwn, ownerProfile, me } = useActiveBox();
+  const { ownerId } = useActiveBox();
+  const { data: me } = useQuery(ownProfileQuery(ownerId));
   const now = useNow();
   const today = toDateKey(now);
   const { doses, isLoading } = useDoses([ownerId], [today], now);
@@ -70,7 +73,7 @@ function Dashboard() {
 
   const hour = now.getHours();
   const greeting = hour < 12 ? t("goodMorning") : hour < 17 ? t("goodAfternoon") : t("goodEvening");
-  const name = isOwn ? me?.display_name : ownerProfile?.display_name;
+  const name = me?.display_name;
   const remainingDoses = doses.filter((dose) => !groupedKeys.has(dose.key));
   function renderDose(dose: Dose) {
     const device = devices.data?.find((item) => item.id === dose.medicine.device_id);
@@ -84,7 +87,7 @@ function Dashboard() {
           confirm.mutate(
             {
               dose,
-              userId,
+              userId: ownerId,
               ...(device?.mode === "simulated" ? { source: "simulated", deviceId: device.id } : {}),
             },
             {

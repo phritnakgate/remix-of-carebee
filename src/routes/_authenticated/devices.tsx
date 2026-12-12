@@ -51,7 +51,7 @@ type DeviceCredentials = { deviceId: string; key: string };
 
 function DevicesPage() {
   const { t } = useI18n();
-  const { ownerId, isOwn } = useActiveBox();
+  const { ownerId } = useActiveBox();
   const qc = useQueryClient();
   const devices = useDevices(ownerId);
   const events = useDeviceEvents(ownerId);
@@ -94,16 +94,14 @@ function DevicesPage() {
         title={t("devices")}
         body={t("devicesBody")}
         action={
-          isOwn && (
-            <div className="flex flex-wrap gap-2">
-              <Button size="lg" onClick={() => setAddOpen(true)}>
-                <Plus aria-hidden /> {t("addRealDevice")}
-              </Button>
-              <Button size="lg" variant="sim" onClick={addSim}>
-                <FlaskConical aria-hidden /> {t("addSimDevice")}
-              </Button>
-            </div>
-          )
+          <div className="flex flex-wrap gap-2">
+            <Button size="lg" onClick={() => setAddOpen(true)}>
+              <Plus aria-hidden /> {t("addRealDevice")}
+            </Button>
+            <Button size="lg" variant="sim" onClick={addSim}>
+              <FlaskConical aria-hidden /> {t("addSimDevice")}
+            </Button>
+          </div>
         }
       />
 
@@ -120,7 +118,6 @@ function DevicesPage() {
               device={d}
               now={now}
               events={(events.data ?? []).filter((e) => e.device_id === d.id)}
-              canManage={isOwn}
               onRemove={() => setToRemove(d)}
               onNewKey={showKey}
             />
@@ -139,7 +136,6 @@ function DevicesPage() {
               device={d}
               now={now}
               events={(events.data ?? []).filter((e) => e.device_id === d.id)}
-              canManage={isOwn}
               onRemove={() => setToRemove(d)}
             />
           ))}
@@ -171,14 +167,12 @@ function DeviceCard({
   device,
   now,
   events,
-  canManage,
   onRemove,
   onNewKey,
 }: {
   device: Device;
   now: Date;
   events: DeviceEvent[];
-  canManage: boolean;
   onRemove: () => void;
   onNewKey?: (credentials: DeviceCredentials) => void;
 }) {
@@ -219,7 +213,7 @@ function DeviceCard({
         </div>
       </div>
 
-      {!isSim && canManage && (
+      {!isSim && (
         <div className="mt-3 min-w-0 space-y-2 rounded-lg bg-muted p-3 text-sm">
           <p className="font-semibold">{t("deviceKey")}</p>
           {deviceKey ? (
@@ -301,7 +295,7 @@ function DeviceCard({
         <p className="mt-4 text-base text-muted-foreground">{t("noStatusYet")}</p>
       )}
 
-      {isSim && canManage && <SimulatorControls device={device} status={status} />}
+      {isSim && <SimulatorControls device={device} status={status} />}
       {!isSim && <>
         <Button variant="outline" className="mt-4" onClick={() => setRefillOpen(true)}>
           {t("boxSetupRefill")}
@@ -330,32 +324,30 @@ function DeviceCard({
         </ul>
       )}
 
-      {canManage && (
-        <div className="mt-4 flex flex-wrap gap-2">
-          {!isSim && onNewKey && (
-            <Button
-              variant="soft"
-              disabled={rotating}
-              onClick={async () => {
-                setRotating(true);
-                try {
-                  const r = await rotate({ data: { deviceId: device.id } });
-                  onNewKey({ deviceId: device.id, key: r.key });
-                } catch (e) {
-                  toast.error((e as Error).message);
-                } finally {
-                  setRotating(false);
-                }
-              }}
-            >
-              <KeyRound aria-hidden /> {t("rotateKey")}
-            </Button>
-          )}
-          <Button variant="ghost" onClick={onRemove}>
-            <Trash2 aria-hidden /> {t("removeDevice")}
+      <div className="mt-4 flex flex-wrap gap-2">
+        {!isSim && onNewKey && (
+          <Button
+            variant="soft"
+            disabled={rotating}
+            onClick={async () => {
+              setRotating(true);
+              try {
+                const r = await rotate({ data: { deviceId: device.id } });
+                onNewKey({ deviceId: device.id, key: r.key });
+              } catch (e) {
+                toast.error((e as Error).message);
+              } finally {
+                setRotating(false);
+              }
+            }}
+          >
+            <KeyRound aria-hidden /> {t("rotateKey")}
           </Button>
-        </div>
-      )}
+        )}
+        <Button variant="ghost" onClick={onRemove}>
+          <Trash2 aria-hidden /> {t("removeDevice")}
+        </Button>
+      </div>
     </article>
   );
 }
@@ -413,7 +405,7 @@ function Indicator({ icon, label, value, on }: { icon: ReactNode; label: string;
 
 function SimulatorControls({ device, status }: { device: Device; status: DeviceStatusPayload }) {
   const { t } = useI18n();
-  const { ownerId, userId } = useActiveBox();
+  const { ownerId } = useActiveBox();
   const qc = useQueryClient();
   const now = useNow();
   const { doses } = useDoses([ownerId], [toDateKey(now)], now);
@@ -444,7 +436,7 @@ function SimulatorControls({ device, status }: { device: Device; status: DeviceS
       return;
     }
     confirm.mutate(
-      { dose: next, userId, source: "simulated", deviceId: device.id },
+      { dose: next, userId: ownerId, source: "simulated", deviceId: device.id },
       {
         onSuccess: async () => {
           await supabase.from("device_events").insert({

@@ -15,9 +15,9 @@ export const Route = createFileRoute("/auth")({
   head: () => ({
     meta: [
       { title: "Sign in — Smart Medicine Reminder Box" },
-      { name: "description", content: "Sign in with Google to manage medicines, your ESP32 reminder box and caregiver alerts." },
+      { name: "description", content: "Sign in with Google to manage medicines and your ESP32 reminder box." },
       { property: "og:title", content: "Sign in — Smart Medicine Reminder Box" },
-      { property: "og:description", content: "Sign in with Google to manage medicines, your reminder box and caregiver alerts." },
+      { property: "og:description", content: "Sign in with Google to manage medicines and your reminder box." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
     ],

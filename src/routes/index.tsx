@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { BellRing, CalendarCheck, Cpu, HeartHandshake, Pill } from "lucide-react";
+import { BellRing, CalendarCheck, Cpu, Pill } from "lucide-react";
 
 import heroImg from "@/assets/hero-medicine-box.jpg";
 import { LangSwitch } from "@/components/lang-switch";
@@ -12,12 +12,12 @@ export const Route = createFileRoute("/")({
       { title: "Smart Medicine Reminder Box — medication reminders for elderly family" },
       {
         name: "description",
-        content: "Large-text medicine schedules, ESP32 reminder box integration and real-time caregiver alerts for elderly family members.",
+        content: "Large-text medicine schedules with ESP32 reminder box integration.",
       },
       { property: "og:title", content: "Smart Medicine Reminder Box" },
       {
         property: "og:description",
-        content: "Large-text medicine schedules, ESP32 reminder box integration and real-time caregiver alerts.",
+        content: "Large-text medicine schedules with ESP32 reminder box integration.",
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
@@ -31,7 +31,6 @@ function Landing() {
   const features = [
     { icon: CalendarCheck, title: t("featureSchedule"), body: t("featureScheduleBody") },
     { icon: Cpu, title: t("featureBox"), body: t("featureBoxBody") },
-    { icon: HeartHandshake, title: t("featureFamily"), body: t("featureFamilyBody") },
   ];
   return (
     <div className="min-h-screen bg-background">
@@ -77,7 +76,7 @@ function Landing() {
         </section>
 
         <section className="bg-hero py-7 sm:py-10">
-          <div className="mx-auto grid max-w-7xl gap-3 px-3 sm:px-6 md:grid-cols-3">
+          <div className="mx-auto grid max-w-7xl gap-3 px-3 sm:px-6 md:grid-cols-2">
             {features.map((f) => (
               <article key={f.title} className="rounded-2xl bg-card p-4 sm:p-5 shadow-soft">
                 <span className="grid size-10 place-items-center rounded-xl bg-primary-soft text-primary">

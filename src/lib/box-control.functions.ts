@@ -18,6 +18,7 @@ export const confirmBoxRound = createServerFn({ method: "POST" })
       .from("devices")
       .select("id")
       .eq("id", data.deviceId)
+      .eq("owner_id", context.userId)
       .eq("mode", "real")
       .maybeSingle();
     if (device.error) throw device.error;
@@ -89,6 +90,7 @@ export const setBoxRefill = createServerFn({ method: "POST" })
       .from("devices")
       .select("id,owner_id")
       .eq("id", data.deviceId)
+      .eq("owner_id", context.userId)
       .eq("mode", "real")
       .maybeSingle();
     if (device.error) throw device.error;

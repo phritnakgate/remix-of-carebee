@@ -88,12 +88,12 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { title: "Smart Medicine Reminder Box" },
       {
         name: "description",
-        content: "Medication schedules, ESP32 reminder box status and caregiver alerts for elderly family members.",
+        content: "Medication schedules and ESP32 reminder box status.",
       },
       { property: "og:title", content: "Smart Medicine Reminder Box" },
       {
         property: "og:description",
-        content: "Medication schedules, ESP32 reminder box status and caregiver alerts for elderly family members.",
+        content: "Medication schedules and ESP32 reminder box status.",
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },

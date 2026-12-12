@@ -16,7 +16,7 @@ import {
   type Schedule,
 } from "./medication";
 
-type DoseSource = Database["public"]["Enums"]["dose_source"];
+type DoseSource = Extract<Database["public"]["Enums"]["dose_source"], "app" | "simulated">;
 
 export function useNow(intervalMs = 30_000) {
   const [now, setNow] = useState(() => new Date());
@@ -76,13 +76,15 @@ export function useDoseLogs(ownerIds: string[], from: string, to: string) {
   });
 }
 
-export function useDevices(ownerId: string, includeLinked = false) {
+export function useDevices(ownerId: string) {
   return useQuery({
-    queryKey: includeLinked ? ["devices", ownerId, "accessible"] : ["devices", ownerId],
+    queryKey: ["devices", ownerId],
     queryFn: async (): Promise<Device[]> => {
-      const query = supabase.from("devices").select("*");
-      if (!includeLinked) query.eq("owner_id", ownerId);
-      const { data, error } = await query.order("created_at");
+      const { data, error } = await supabase
+        .from("devices")
+        .select("*")
+        .eq("owner_id", ownerId)
+        .order("created_at");
       if (error) throw error;
       return data;
     },
@@ -182,14 +184,14 @@ export function useConfirmDose() {
   return useMutation({
     mutationFn: async (args: { dose: Dose; userId: string; source?: DoseSource; deviceId?: string }) => {
       const { dose, userId } = args;
-      const source: DoseSource = args.source ?? (dose.schedule.owner_id === userId ? "app" : "caregiver");
+      if (dose.schedule.owner_id !== userId) throw new Error("Dose owner mismatch");
       const { error } = await supabase.from("dose_logs").insert({
         owner_id: dose.schedule.owner_id,
         schedule_id: dose.schedule.id,
         medicine_id: dose.medicine.id,
         scheduled_date: dose.date,
         slot: dose.schedule.slot,
-        source,
+        source: args.source ?? "app",
         confirmed_by: userId,
         device_id: args.deviceId ?? null,
       });

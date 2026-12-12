@@ -107,7 +107,7 @@ export function MqttSessionProvider({ userId, children }: { userId: string; chil
   const nextMessageId = useRef(0);
   const sessions = useRef(new Map<string, Session>());
   const restored = useRef(new Set<string>());
-  const devices = useDevices(userId, true).data;
+  const devices = useDevices(userId).data;
   const queryClient = useQueryClient();
   const getDue = useServerFn(getMqttDue);
   const getRtc = useServerFn(getRtcSchedule);

@@ -3,7 +3,6 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   CalendarDays,
   Cpu,
-  HeartHandshake,
   History,
   Home,
   LogOut,
@@ -15,7 +14,6 @@ import {
 import { useState, type ReactNode } from "react";
 
 import { LangSwitch } from "@/components/lang-switch";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { supabase } from "@/integrations/supabase/client";
 import { useActiveBox } from "@/lib/active-box";
@@ -23,42 +21,15 @@ import { useI18n, type DictKey } from "@/lib/i18n";
 import { useLiveUpdates } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 
-type NavTo = "/dashboard" | "/medicines" | "/schedule" | "/history" | "/devices" | "/caregiver" | "/settings";
+type NavTo = "/dashboard" | "/medicines" | "/schedule" | "/history" | "/devices" | "/settings";
 const NAV: { to: NavTo; label: DictKey; icon: LucideIcon; mobile: boolean }[] = [
   { to: "/dashboard", label: "navDashboard", icon: Home, mobile: true },
   { to: "/medicines", label: "navMedicines", icon: Pill, mobile: true },
   { to: "/schedule", label: "navSchedule", icon: CalendarDays, mobile: true },
   { to: "/history", label: "navHistory", icon: History, mobile: true },
   { to: "/devices", label: "navDevices", icon: Cpu, mobile: false },
-  { to: "/caregiver", label: "navCaregiver", icon: HeartHandshake, mobile: false },
   { to: "/settings", label: "navSettings", icon: Settings, mobile: false },
 ];
-
-function BoxSwitcher({ className }: { className?: string }) {
-  const { t } = useI18n();
-  const { ownerId, setOwnerId, elders, userId } = useActiveBox();
-  if (elders.length === 0) return null;
-  return (
-    <div className={className}>
-      <span className="mb-1 block text-sm font-semibold text-muted-foreground">{t("viewing")}</span>
-      <Select value={ownerId} onValueChange={setOwnerId}>
-        <SelectTrigger className="h-11 rounded-xl text-base">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value={userId} className="text-base">
-            {t("myBox")}
-          </SelectItem>
-          {elders.map((e) => (
-            <SelectItem key={e.id} value={e.id} className="text-base">
-              {e.display_name ?? "—"}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-    </div>
-  );
-}
 
 function useSignOut() {
   const qc = useQueryClient();
@@ -93,7 +64,7 @@ function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
 
 export function AppShell({ children }: { children: ReactNode }) {
   const { t } = useI18n();
-  const { ownerId, isOwn, ownerProfile } = useActiveBox();
+  const { ownerId } = useActiveBox();
   const signOut = useSignOut();
   const [moreOpen, setMoreOpen] = useState(false);
   const pathname = useRouterState({ select: (s) => s.location.pathname });
@@ -109,7 +80,6 @@ export function AppShell({ children }: { children: ReactNode }) {
           </span>
           <span className="text-lg font-bold leading-tight">{t("appName")}</span>
         </Link>
-        <BoxSwitcher />
         <NavLinks />
         <div className="mt-auto flex flex-col gap-3">
           <LangSwitch />
@@ -135,13 +105,6 @@ export function AppShell({ children }: { children: ReactNode }) {
           <LangSwitch />
         </header>
 
-        {!isOwn && (
-          <div className="border-b bg-secondary px-4 py-3 text-center text-base font-semibold text-secondary-foreground sm:px-8">
-            <HeartHandshake className="mr-2 inline size-5" aria-hidden />
-            {t("viewing")}: {ownerProfile?.display_name ?? "—"}
-          </div>
-        )}
-
         <main className="mx-auto w-full flex-1 px-3 pb-[calc(4.75rem+env(safe-area-inset-bottom))] pt-4 sm:px-5 sm:pt-5 lg:px-7 lg:pb-10 2xl:px-9">{children}</main>
 
         {/* Mobile bottom nav */}
@@ -162,7 +125,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             onClick={() => setMoreOpen(true)}
             className={cn(
               "flex h-14 flex-col items-center justify-center gap-1 text-xs font-semibold text-muted-foreground",
-              ["/devices", "/caregiver", "/settings"].includes(pathname) && "text-primary",
+              ["/devices", "/settings"].includes(pathname) && "text-primary",
             )}
           >
             <Menu className="size-5" aria-hidden />
@@ -176,7 +139,6 @@ export function AppShell({ children }: { children: ReactNode }) {
               <SheetTitle className="text-2xl">{t("navMore")}</SheetTitle>
             </SheetHeader>
             <div className="mt-2 flex flex-col gap-2">
-              <BoxSwitcher />
               <NavLinks onNavigate={() => setMoreOpen(false)} />
               <button
                 type="button"
