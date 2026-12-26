@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { Check, PackagePlus } from "lucide-react";
+import { Check, PackagePlus, RotateCcw } from "lucide-react";
 import { toast } from "sonner";
 import type { Device, Dose } from "@/lib/medication";
 import { toDateKey, doseStatus, scheduleSlotLabel } from "@/lib/medication";
@@ -29,6 +29,8 @@ const errors: Record<string, DictKey> = {
   BOX_TEST_TIME_REQUIRED: "boxTestTimeRequired",
 };
 const deviceErrors: Record<string, DictKey> = {
+  RESULT_PENDING: "refillPendingResult",
+  REFILL_NOT_CURRENT: "boxControlConflict",
   READING_UNSTABLE: "boxReadingUnstable",
   CAPTURE_TIMEOUT: "boxCaptureTimeout",
   CAPTURE_BUSY: "boxCaptureBusy",
@@ -85,16 +87,17 @@ export function BoxRoundCard({
     return `${String(next.getHours()).padStart(2, "0")}:${String(next.getMinutes()).padStart(2, "0")}`;
   });
   const [showRefill, setShowRefill] = useState(refillOnly);
+  const [regularTime, setRegularTime] = useState<string>();
   const [refillDate, setRefillDate] = useState("");
   const [tolerance, setTolerance] = useState(channel?.refill?.tolerance ?? 0.05);
   const [minimumDrop, setMinimumDrop] = useState(channel?.refill?.minimumDrop ?? 0.1);
   const [automaticOverride, setAutomaticOverride] = useState<boolean>();
   const currentRefill = channel?.refill;
-  const minRefillDate = canTest ? nextDate(date) : date;
-  const savedRefillDate =
-    currentRefill && !currentRefill.testOnly && currentRefill.stage !== "ready"
-      ? currentRefill.date
-      : "";
+  // A wrong alarm time may already show as missed. Allow correction of
+  // today's existing setup, but don't start a missed dose until rescheduled.
+  const correctingMissed = missed && currentRefill?.date === date && !currentRefill.testOnly;
+  const minRefillDate = canTest && !correctingMissed ? nextDate(date) : date;
+  const savedRefillDate = currentRefill && !currentRefill.testOnly ? currentRefill.date : "";
   const selectedDate = refillDate || savedRefillDate;
   const targetDate = testOnly ? date : selectedDate >= minRefillDate ? selectedDate : minRefillDate;
   const filling =
@@ -105,9 +108,19 @@ export function BoxRoundCard({
   const automatic = automaticOverride ?? savedAutomatic ?? true;
   const hardwareTest =
     currentRefill?.testOnly && currentRefill.date === date && currentRefill.stage === "ready";
-  const testFinished = hardwareTest && currentRefill.testResult !== "waiting";
+  const testFinished =
+    hardwareTest &&
+    (currentRefill.testResult === "complete" || currentRefill.testResult === "stopped");
   const stopTest = hardwareTest && !testFinished;
   const pending = blocksRefill(channel, today);
+  const cancelling = pending && channel?.command?.type === "cancel_refill";
+  const restartable =
+    filling &&
+    (filling.stage === "empty_ready" ||
+      (filling.stage === "ready" && (!testOnly || !testFinished)));
+  const scheduledTime = fmtTime(doses[0]!.schedule.dose_time);
+  const editingSchedule = filling?.stage === "cancelled" && !testOnly;
+  const timeChanged = editingSchedule && regularTime !== undefined && regularTime !== scheduledTime;
   const confirmation =
     channel?.command?.type === "confirm_taken" &&
     !channel.command.testOnly &&
@@ -139,6 +152,44 @@ export function BoxRoundCard({
     },
     onError: failed,
   });
+  const saveTime = useMutation({
+    mutationFn: async (time: string) => {
+      const slot = doses[0]!.schedule.box_slot;
+      if (!slot || !editingSchedule) throw new Error("BOX_CONTROL_CONFLICT");
+      const { supabase } = await import("@/integrations/supabase/client");
+      const { rtcDb } = await import("@/lib/rtc-db");
+      const { error } = await rtcDb(supabase).rpc("set_box_channel_schedule", {
+        _device_id: device.id,
+        _box_slot: slot,
+        _time: time,
+      });
+      if (error) throw error;
+    },
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: ["schedules"] });
+      window.dispatchEvent(new Event("carebee-schedule-changed"));
+      toast.success(t("saved"));
+    },
+    onError: failed,
+  });
+  const cancel = useMutation({
+    mutationFn: (id: string) =>
+      refill({
+        data: {
+          deviceId: device.id,
+          compartment,
+          date: targetDate,
+          action: "cancel",
+          refillId: id,
+          testOnly,
+        },
+      }),
+    onSuccess: () => {
+      setRegularTime(undefined);
+      refresh();
+    },
+    onError: failed,
+  });
   const capture = useMutation({
     mutationFn: (action: "start" | "finish") =>
       refill({
@@ -158,6 +209,7 @@ export function BoxRoundCard({
     onSuccess: refresh,
     onError: failed,
   });
+  const setupLocked = pending || cancel.isPending || saveTime.isPending || capture.isPending;
   const status = allTaken
     ? "taken"
     : doses.some((dose) => dose.status === "partial")
@@ -167,8 +219,10 @@ export function BoxRoundCard({
         : "pending";
   const connected = connections[device.id]?.state === "connected";
   const recipeChanged =
-    currentRefill?.date === date && currentRefill.medicineKey !== refillMedicineKey(doses);
-  const alreadyFilled = filling?.stage === "ready" && !recipeChanged && !testOnly;
+    currentRefill?.date === date &&
+    currentRefill.stage !== "cancelled" &&
+    currentRefill.medicineKey !== refillMedicineKey(doses);
+  const missedTarget = missed && !testOnly && targetDate === date;
   return (
     <article className="space-y-3 rounded-2xl border bg-card p-3 shadow-soft sm:p-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -213,6 +267,8 @@ export function BoxRoundCard({
             disabled={
               confirm.isPending ||
               capture.isPending ||
+              cancel.isPending ||
+              cancelling ||
               (stopTest ? pending : allTaken && !!confirmation && !confirmation.error)
             }
             onClick={() => {
@@ -231,18 +287,20 @@ export function BoxRoundCard({
           )}
         </div>
       )}
-      {currentRefill?.testOnly && currentRefill.date === date && (
-        <p role="status" className="rounded-lg bg-muted p-3 text-sm">
-          {t("boxTestNotice")} ·{" "}
-          {t(
-            currentRefill.testResult === "complete"
-              ? "boxTestComplete"
-              : currentRefill.testResult === "stopped"
-                ? "boxTestStopped"
-                : "boxTestWaiting",
-          )}
-        </p>
-      )}
+      {currentRefill?.testOnly &&
+        currentRefill.date === date &&
+        currentRefill.stage !== "cancelled" && (
+          <p role="status" className="rounded-lg bg-muted p-3 text-sm">
+            {t("boxTestNotice")} ·{" "}
+            {t(
+              currentRefill.testResult === "complete"
+                ? "boxTestComplete"
+                : currentRefill.testResult === "stopped"
+                  ? "boxTestStopped"
+                  : "boxTestWaiting",
+            )}
+          </p>
+        )}
       {confirmation && (
         <p role="status" className="text-sm text-muted-foreground">
           {t(
@@ -272,12 +330,17 @@ export function BoxRoundCard({
       )}
       {showRefill && (
         <div className="space-y-3 rounded-xl border bg-muted/30 p-3">
+          {filling?.stage === "cancelled" && (
+            <p role="status" className="text-sm font-medium">
+              {t("refillCancelled")}
+            </p>
+          )}
           {canTest && (
             <label className="flex items-start gap-2 text-sm font-medium">
               <input
                 type="checkbox"
                 checked={testOnly}
-                disabled={pending || capture.isPending}
+                disabled={setupLocked}
                 onChange={(event) => {
                   setTestSelected(event.target.checked);
                   setAutomaticOverride(undefined);
@@ -298,8 +361,8 @@ export function BoxRoundCard({
               <input
                 aria-label={t("boxTestTime")}
                 type="time"
-                value={testTime}
-                disabled={pending || capture.isPending || filling?.stage === "empty_ready"}
+                value={restartable ? (filling.testTime ?? testTime) : testTime}
+                disabled={setupLocked || !!restartable}
                 onChange={(event) => setTestTime(event.target.value)}
                 className="ml-2 rounded-md border bg-background px-2 py-1"
               />
@@ -312,7 +375,7 @@ export function BoxRoundCard({
               type="date"
               min={testOnly ? date : minRefillDate}
               value={targetDate}
-              disabled={testOnly || pending || capture.isPending}
+              disabled={testOnly || setupLocked}
               onChange={(event) => {
                 setRefillDate(event.target.value);
                 setAutomaticOverride(undefined);
@@ -320,10 +383,40 @@ export function BoxRoundCard({
               className="ml-2 rounded-md border bg-background px-2 py-1"
             />
           </label>
-          {missed && !testOnly && (
+          {missed && !testOnly && !editingSchedule && (
             <p className="text-sm text-muted-foreground">{t("refillRoundMissed")}</p>
           )}
-          <p className="text-sm text-muted-foreground">{t("refillEmptyInstructions")}</p>
+          {editingSchedule && (
+            <div className="space-y-2">
+              <label className="block text-sm font-medium">
+                {t("refillEditSchedule")}
+                <input
+                  type="time"
+                  aria-label={t("refillEditSchedule")}
+                  className="ml-2 rounded-md border bg-background px-2 py-1"
+                  value={regularTime ?? scheduledTime}
+                  disabled={pending || saveTime.isPending || capture.isPending}
+                  onChange={(event) => setRegularTime(event.target.value)}
+                />
+              </label>
+              <p className="text-sm text-muted-foreground">{t("refillScheduleScope")}</p>
+              {timeChanged && (
+                <Button
+                  variant="outline"
+                  disabled={!regularTime || saveTime.isPending || pending}
+                  onClick={() => {
+                    if (regularTime && window.confirm(t("refillSchedulePrompt")))
+                      saveTime.mutate(regularTime);
+                  }}
+                >
+                  {t("save")}
+                </Button>
+              )}
+            </div>
+          )}
+          {!restartable && !cancelling && (
+            <p className="text-sm text-muted-foreground">{t("refillEmptyInstructions")}</p>
+          )}
           <details className="space-y-3 rounded-lg border p-3">
             <summary className="cursor-pointer text-sm font-medium">
               {t("refillAdvancedSettings")}
@@ -337,7 +430,7 @@ export function BoxRoundCard({
                 max="5"
                 step="0.001"
                 value={tolerance}
-                disabled={pending || capture.isPending || filling?.stage === "empty_ready"}
+                disabled={setupLocked || filling?.stage === "empty_ready"}
                 onChange={(event) => setTolerance(Number(event.target.value))}
                 className="ml-2 w-24 rounded-md border bg-background px-2 py-1"
               />
@@ -351,7 +444,7 @@ export function BoxRoundCard({
                 max="5"
                 step="0.001"
                 value={minimumDrop}
-                disabled={pending || capture.isPending || filling?.stage === "empty_ready"}
+                disabled={setupLocked || filling?.stage === "empty_ready"}
                 onChange={(event) => setMinimumDrop(Number(event.target.value))}
                 className="ml-2 w-24 rounded-md border bg-background px-2 py-1"
               />
@@ -362,7 +455,7 @@ export function BoxRoundCard({
             <input
               type="checkbox"
               checked={automatic}
-              disabled={pending || capture.isPending}
+              disabled={setupLocked}
               onChange={(event) => setAutomaticOverride(event.target.checked)}
               className="mt-1"
             />
@@ -376,33 +469,52 @@ export function BoxRoundCard({
               {t("boxMqttRequired")}
             </p>
           )}
-          {pending ? (
+          {restartable && !pending && (
+            <Button
+              variant="outline"
+              disabled={cancel.isPending || capture.isPending || confirm.isPending}
+              onClick={() => {
+                if (window.confirm(t("refillCancelPrompt"))) cancel.mutate(filling.id);
+              }}
+            >
+              <RotateCcw aria-hidden /> {t("refillCancel")}
+            </Button>
+          )}
+          {pending || cancel.isPending ? (
             <p role="status" className="font-medium">
-              {t("boxWaitingDevice")}
+              {t(cancelling || cancel.isPending ? "refillCancelling" : "boxWaitingDevice")}
             </p>
           ) : filling?.stage === "empty_ready" ? (
             <>
               <p className="text-sm">{t("refillLoadedInstructions")}</p>
-              <Button disabled={capture.isPending} onClick={() => capture.mutate("finish")}>
+              <Button
+                disabled={capture.isPending || missedTarget}
+                onClick={() => capture.mutate("finish")}
+              >
                 {t("refillFinish")}
               </Button>
             </>
           ) : (
-            <Button
-              disabled={
-                capture.isPending ||
-                alreadyFilled ||
-                !Number.isFinite(tolerance) ||
-                tolerance < 0.001 ||
-                tolerance > 5 ||
-                !Number.isFinite(minimumDrop) ||
-                minimumDrop < 0.001 ||
-                minimumDrop > 5
-              }
-              onClick={() => capture.mutate("start")}
-            >
-              {t(alreadyFilled ? "refillReady" : "refillCaptureEmpty")}
-            </Button>
+            !restartable && (
+              <Button
+                disabled={
+                  capture.isPending ||
+                  saveTime.isPending ||
+                  timeChanged ||
+                  (testOnly && !testTime) ||
+                  missedTarget ||
+                  !Number.isFinite(tolerance) ||
+                  tolerance < 0.001 ||
+                  tolerance > 5 ||
+                  !Number.isFinite(minimumDrop) ||
+                  minimumDrop < 0.001 ||
+                  minimumDrop > 5
+                }
+                onClick={() => capture.mutate("start")}
+              >
+                {t("refillCaptureEmpty")}
+              </Button>
+            )
           )}
         </div>
       )}

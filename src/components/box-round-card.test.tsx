@@ -5,6 +5,8 @@ import { BoxRoundCard } from "./box-round-card";
 import { confirmBoxRound, setBoxRefill } from "@/lib/box-control.functions";
 import type { Device, Dose } from "@/lib/medication";
 
+const { scheduleRpc } = vi.hoisted(() => ({ scheduleRpc: vi.fn() }));
+vi.mock("@/integrations/supabase/client", () => ({ supabase: { rpc: scheduleRpc } }));
 vi.mock("@tanstack/react-start", () => ({ useServerFn: (fn: unknown) => fn }));
 vi.mock("@/lib/i18n", () => ({ useI18n: () => ({ t: (key: string) => key, lang: "en" }) }));
 vi.mock("@/lib/mqtt-session", () => ({ useMqttSession: () => ({ connections: {} }) }));
@@ -236,4 +238,117 @@ it("hides yesterday's ready test and releases an expired capture", () => {
   );
   expect(screen.queryByText(/refillReady/)).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "refillCaptureEmpty" })).toBeEnabled();
+});
+
+const setupId = "00000000-0000-4000-8000-000000000002";
+function setupBox(
+  testOnly: boolean,
+  stage: "empty_ready" | "ready" | "cancelled",
+  pending = false,
+): Device {
+  return {
+    ...device,
+    last_status: {
+      box_control: {
+        "1": {
+          refill: {
+            id: setupId,
+            date: "2026-12-10",
+            stage,
+            testOnly,
+            tolerance: 0.1,
+            minimumDrop: 0.1,
+            automatic: true,
+            ...(testOnly && stage !== "cancelled"
+              ? { testTime: "14:00", testResult: "waiting" as const }
+              : {}),
+          },
+          ...(pending
+            ? {
+                command: {
+                  id: "00000000-0000-4000-8000-000000000004",
+                  sequence: 2,
+                  type: "cancel_refill" as const,
+                  refillId: setupId,
+                  compartment: 1,
+                  scheduledDate: "2026-12-10",
+                  testOnly,
+                },
+              }
+            : {}),
+        },
+      },
+    },
+  };
+}
+const closedRows = doses.map((dose) => ({ ...dose, status: "taken" as const }));
+it.each([false, true])(
+  "requests restart before and after loading without confirming intake (test=%s)",
+  async (testOnly) => {
+    for (const stage of ["empty_ready", "ready"] as const) {
+      const view = mount(setupBox(testOnly, stage), testOnly ? closedRows : doses, true);
+      const button = screen.getByRole("button", { name: "refillCancel" });
+      vi.mocked(window.confirm).mockReturnValueOnce(false);
+      fireEvent.click(button);
+      expect(setBoxRefill).not.toHaveBeenCalled();
+      fireEvent.click(button);
+      await waitFor(() =>
+        expect(setBoxRefill).toHaveBeenCalledWith({
+          data: {
+            deviceId: device.id,
+            compartment: 1,
+            date: "2026-12-10",
+            action: "cancel",
+            refillId: setupId,
+            testOnly,
+          },
+        }),
+      );
+      expect(confirmBoxRound).not.toHaveBeenCalled();
+      vi.mocked(setBoxRefill).mockClear();
+      view.unmount();
+    }
+  },
+);
+it("does not allow a new capture while cancellation is pending", () => {
+  mount(setupBox(false, "ready", true), doses, true);
+  expect(screen.getByText("refillCancelling")).toBeInTheDocument();
+  expect(screen.queryByText("refillCaptureEmpty")).not.toBeInTheDocument();
+  expect(screen.queryByText("refillCancel")).not.toBeInTheDocument();
+});
+it("starts a fresh empty reading with the corrected test time", async () => {
+  mount(setupBox(true, "cancelled"), closedRows, true);
+  fireEvent.change(screen.getByLabelText("boxTestTime"), { target: { value: "16:22" } });
+  fireEvent.click(screen.getByRole("button", { name: "refillCaptureEmpty" }));
+  await waitFor(() =>
+    expect(setBoxRefill).toHaveBeenCalledWith({
+      data: expect.objectContaining({ action: "start", testOnly: true, testTime: "16:22" }),
+    }),
+  );
+});
+it("requires an explicit schedule save before restarting a regular refill", async () => {
+  mount(setupBox(false, "cancelled"), doses, true);
+  fireEvent.change(screen.getByLabelText("refillEditSchedule"), { target: { value: "16:22" } });
+  expect(screen.getByRole("button", { name: "refillCaptureEmpty" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "save" })).toBeEnabled();
+  expect(screen.queryByLabelText("boxTestTime")).not.toBeInTheDocument();
+  expect(scheduleRpc).not.toHaveBeenCalled();
+  scheduleRpc.mockResolvedValue({ error: null });
+  fireEvent.click(screen.getByRole("button", { name: "save" }));
+  await waitFor(() =>
+    expect(scheduleRpc).toHaveBeenCalledWith("set_box_channel_schedule", {
+      _device_id: device.id,
+      _box_slot: "morning_before",
+      _time: "16:22",
+    }),
+  );
+  expect(confirmBoxRound).not.toHaveBeenCalled();
+});
+it("allows correction when the wrong regular time already shows missed", () => {
+  mount(
+    setupBox(false, "ready"),
+    doses.map((dose) => ({ ...dose, status: "missed" })),
+    true,
+  );
+  expect(screen.getByRole("button", { name: "refillCancel" })).toBeEnabled();
 });

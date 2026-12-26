@@ -12,7 +12,7 @@ export function isMissedBoxRound(doses: ReadonlyArray<{ status: DoseStatus }>) {
 export const boxCommandSchema = z.object({
   id: z.string().uuid(),
   sequence: z.number().int().positive().max(4294967295),
-  type: z.enum(["capture_empty", "capture_loaded", "confirm_taken"]),
+  type: z.enum(["capture_empty", "capture_loaded", "cancel_refill", "confirm_taken"]),
   compartment: z.number().int().min(1).max(6),
   scheduledDate: z.string().date(),
   refillId: z.string().uuid().optional(),
@@ -30,7 +30,7 @@ export type BoxCommand = z.infer<typeof boxCommandSchema>;
 export const refillSchema = z.object({
   id: z.string().uuid(),
   date: z.string().date(),
-  stage: z.enum(["empty_pending", "empty_ready", "fill_pending", "ready"]),
+  stage: z.enum(["empty_pending", "empty_ready", "fill_pending", "ready", "cancelled"]),
   tolerance: z.number().positive().max(5),
   minimumDrop: z.number().positive().max(5).optional(),
   automatic: z.boolean(),
@@ -65,6 +65,42 @@ export function blocksRefill(channel: ChannelControl | undefined, today: string)
 }
 
 export type BoxControls = Record<string, ChannelControl>;
+
+export function requestRefillCancellation(
+  channel: ChannelControl,
+  compartment: number,
+  date: string,
+  refillId: string,
+  testOnly: boolean,
+  commandId: string,
+  today: string,
+): ChannelControl {
+  if (blocksRefill(channel, today)) throw new Error("BOX_COMMAND_PENDING");
+  const refill = channel.refill;
+  if (
+    !refill ||
+    refill.id !== refillId ||
+    refill.date !== date ||
+    !!refill.testOnly !== testOnly ||
+    date < today ||
+    (refill.stage !== "ready" && refill.stage !== "empty_ready") ||
+    (refill.testOnly && refill.testResult === "complete")
+  )
+    throw new Error("BOX_CONTROL_CONFLICT");
+  return {
+    ...channel,
+    error: undefined,
+    command: {
+      id: commandId,
+      type: "cancel_refill",
+      sequence: (channel.command?.sequence ?? 0) + 1,
+      compartment,
+      scheduledDate: date,
+      refillId,
+      testOnly,
+    },
+  };
+}
 
 export function refillMedicineKey(
   doses: ReadonlyArray<{
@@ -128,6 +164,25 @@ export function acknowledgeBoxCommand(previous: DeviceStatusPayload, ack: BoxCom
     return null;
   if (channel.acknowledgedId === ack.commandId) return previous;
   let refill = channel.refill;
+  if (ack.ok && channel.command.type === "cancel_refill") {
+    if (
+      !refill ||
+      refill.id !== channel.command.refillId ||
+      refill.date !== ack.scheduledDate ||
+      !!refill.testOnly !== !!channel.command.testOnly
+    )
+      return null;
+    // Keep the ID as a tombstone so late reports cannot confirm a cancelled round.
+    refill = {
+      id: refill.id,
+      date: refill.date,
+      stage: "cancelled",
+      tolerance: refill.tolerance,
+      minimumDrop: refill.minimumDrop,
+      automatic: refill.automatic,
+      testOnly: refill.testOnly,
+    };
+  }
   if (ack.ok && channel.command.type === "capture_empty") {
     if (!refill || !Number.isFinite(ack.emptyGrams)) return null;
     refill = { ...refill, stage: "empty_ready", emptyGrams: ack.emptyGrams };

@@ -2,7 +2,13 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { rtcDb } from "./rtc-db";
-import { blocksRefill, isMissedBoxRound, refillMedicineKey, type BoxCommand } from "./box-control";
+import {
+  requestRefillCancellation,
+  blocksRefill,
+  isMissedBoxRound,
+  refillMedicineKey,
+  type BoxCommand,
+} from "./box-control";
 
 const roundSchema = z.object({
   deviceId: z.string().uuid(),
@@ -30,6 +36,8 @@ export const confirmBoxRound = createServerFn({ method: "POST" })
         const channel = controls[String(data.compartment)];
         if (
           !channel?.refill?.testOnly ||
+          channel.refill.stage !== "ready" ||
+          blocksRefill(channel, data.date) ||
           channel.refill.id !== data.testRefillId ||
           channel.refill.date !== data.date
         )
@@ -72,18 +80,25 @@ export const confirmBoxRound = createServerFn({ method: "POST" })
 export const setBoxRefill = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator(
-    roundSchema.extend({
-      action: z.enum(["start", "finish"]),
-      refillId: z.string().uuid().optional(),
-      tolerance: z.number().min(0.001).max(5),
-      minimumDrop: z.number().min(0.001).max(5),
-      automatic: z.boolean(),
-      testOnly: z.boolean().default(false),
-      testTime: z
-        .string()
-        .regex(/^([01]\d|2[0-3]):[0-5]\d$/)
-        .optional(),
-    }),
+    z.union([
+      roundSchema.extend({
+        action: z.literal("cancel"),
+        refillId: z.string().uuid(),
+        testOnly: z.boolean(),
+      }),
+      roundSchema.extend({
+        action: z.enum(["start", "finish"]),
+        refillId: z.string().uuid().optional(),
+        tolerance: z.number().min(0.001).max(5),
+        minimumDrop: z.number().min(0.001).max(5),
+        automatic: z.boolean(),
+        testOnly: z.boolean().default(false),
+        testTime: z
+          .string()
+          .regex(/^([01]\d|2[0-3]):[0-5]\d$/)
+          .optional(),
+      }),
+    ]),
   )
   .handler(async ({ data, context }) => {
     const device = await context.supabase
@@ -100,6 +115,23 @@ export const setBoxRefill = createServerFn({ method: "POST" })
     const ownerId = device.data.owner_id;
     const today = await validateRefillDate(ownerId, data.date);
     if (data.testOnly && data.date !== today) throw new Error("BOX_TEST_REQUIRES_CLOSED_ROUND");
+    if (data.action === "cancel") {
+      const key = String(data.compartment);
+      const commandId = crypto.randomUUID();
+      await updateBoxControls(data.deviceId, async (controls) => ({
+        ...controls,
+        [key]: requestRefillCancellation(
+          controls[key] ?? {},
+          data.compartment,
+          data.date,
+          data.refillId,
+          data.testOnly,
+          commandId,
+          today,
+        ),
+      }));
+      return { refillId: data.refillId };
+    }
     if (data.testOnly && !data.testTime) throw new Error("BOX_TEST_TIME_REQUIRED");
     const commandId = crypto.randomUUID();
     const refillId = data.action === "start" ? crypto.randomUUID() : data.refillId;
@@ -123,7 +155,7 @@ export const setBoxRefill = createServerFn({ method: "POST" })
           throw new Error("REFILL_PREVIOUS_PENDING");
       }
       const medicineKey = refillMedicineKey(doses);
-      if (data.action === "start" && channel.refill) {
+      if (data.action === "start" && channel.refill && channel.refill.stage !== "cancelled") {
         if (
           channel.refill.date !== data.date ||
           (channel.refill.stage === "ready" && channel.refill.medicineKey === medicineKey)

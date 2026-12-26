@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import {
   blocksRefill,
+  requestRefillCancellation,
   acknowledgeBoxCommand,
   pendingBoxCommands,
   type BoxCommand,
@@ -93,4 +94,35 @@ it("expires captures but preserves future commands and real confirmations", () =
   const confirm = { ...command, type: "confirm_taken" as const };
   expect(blocksRefill({ command: confirm }, "2026-12-11")).toBe(true);
   expect(blocksRefill({ command: { ...confirm, testOnly: true } }, "2026-12-11")).toBe(false);
+});
+
+it.each([false, true])("cancels only the matching refill after ACK (test=%s)", (testOnly) => {
+  const before = state();
+  const channel = before.box_control!["1"]!;
+  const refill = channel.refill!;
+  Object.assign(refill, { stage: "ready", testOnly, emptyGrams: 2, loadedGrams: 3, totalGrams: 1 });
+  channel.acknowledgedId = command.id;
+  const id = "00000000-0000-4000-8000-000000000004";
+  const cancel = (round = refill.id, test = testOnly) =>
+    requestRefillCancellation(channel, 1, refill.date, round, test, id, refill.date);
+  expect(() => cancel(id)).toThrow("BOX_CONTROL_CONFLICT");
+  expect(() => cancel(refill.id, !testOnly)).toThrow("BOX_CONTROL_CONFLICT");
+  before.box_control!["1"] = cancel();
+  expect(pendingBoxCommands(before)).toMatchObject([
+    { type: "cancel_refill", sequence: 2, testOnly },
+  ]);
+  expect(acknowledgeBoxCommand(before, ack)).toBeNull();
+  expect(
+    acknowledgeBoxCommand(before, { ...ack, commandId: id, ok: false })!.box_control!["1"]!.refill
+      ?.stage,
+  ).toBe("ready");
+  const after = acknowledgeBoxCommand(before, { ...ack, commandId: id })!;
+  expect(after.box_control!["1"]!.refill).toMatchObject({
+    stage: "cancelled",
+    id: refill.id,
+    testOnly,
+  });
+  expect(after.box_control!["1"]!.refill?.loadedGrams).toBeUndefined();
+  expect(acknowledgeBoxCommand(after, { ...ack, commandId: id })).toEqual(after);
+  expect(pendingBoxCommands(after)).toEqual([]);
 });

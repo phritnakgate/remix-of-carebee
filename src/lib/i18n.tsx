@@ -57,6 +57,18 @@ const en = {
   refillLoadedInstructions: "Empty tray recorded. Add every medicine for this round, close the lid, release your hands, then finish.",
   refillFinish: "Finish refill",
   refillCaptureEmpty: "Record empty tray",
+  refillCancel: "Cancel and restart tray setup",
+  refillCancelPrompt:
+    "Cancel this refill and stop its alarm and pickup detection? Wait for the box to confirm before removing anything. Record the empty tray and finish refilling to resume. Medication history and stock stay unchanged.",
+  refillCancelling: "Waiting for the box to cancel. Leave the tray untouched until it confirms.",
+  refillCancelled:
+    "Setup cancelled. Check the time, then empty the tray and record it again. Finish refilling to enable this round.",
+  refillEditSchedule: "Regular alarm time",
+  refillScheduleScope: "Saving changes the recurring time for all medicines in this compartment.",
+  refillSchedulePrompt:
+    "Apply this time to all medicines in this compartment on every scheduled day?",
+  refillPendingResult:
+    "The box still has a pickup to sync. Wait for it to sync and check history before restarting.",
   refillCaptureFailed: "The box could not record this reading. Check the tray and try again.",
   appName: "Smart Medicine Reminder Box",
   appShort: "Medicine Box",
@@ -429,6 +441,16 @@ const th: Record<DictKey, string> = {
   refillLoadedInstructions: "บันทึกถาดว่างแล้ว ใส่ยาทั้งหมดของรอบนี้ ปิดฝา ปล่อยมือ แล้วกดเติมเสร็จ",
   refillFinish: "เติมเสร็จ",
   refillCaptureEmpty: "บันทึกถาดว่าง",
+  refillCancel: "ยกเลิกและตั้งถาดใหม่",
+  refillCancelPrompt:
+    "ยกเลิกการเติมรอบนี้และหยุดการเตือนกับการตรวจหยิบของรอบนี้ใช่ไหม? รอกล่องตอบรับก่อนนำยาออก ต้องบันทึกถาดว่างและเติมเสร็จอีกครั้งเพื่อเปิดใช้รอบนี้ ประวัติและสต็อกจะไม่เปลี่ยน",
+  refillCancelling: "กำลังรอกล่องยืนยันการยกเลิก อย่าเพิ่งนำยาออก",
+  refillCancelled:
+    "ยกเลิกแล้ว ตรวจเวลา นำยาออก แล้วบันทึกถาดว่างใหม่ กดเติมเสร็จเพื่อเปิดใช้รอบนี้",
+  refillEditSchedule: "เวลาเตือนปกติ",
+  refillScheduleScope: "เมื่อบันทึก เวลาจะเปลี่ยนสำหรับยาทุกตัวในช่องนี้ทุกวันที่มีตาราง",
+  refillSchedulePrompt: "เปลี่ยนเวลาเตือนยาทุกตัวในช่องนี้ทุกวันที่มีตารางใช่ไหม?",
+  refillPendingResult: "กล่องมีผลการหยิบที่ยังส่งไม่เสร็จ รอให้ซิงก์แล้วตรวจประวัติก่อนเริ่มใหม่",
   refillCaptureFailed: "กล่องบันทึกน้ำหนักไม่สำเร็จ ตรวจถาดแล้วลองอีกครั้ง",
   appName: "กล่องเตือนทานยาอัจฉริยะ",
   appShort: "กล่องยา",
