@@ -3,6 +3,37 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 export type Lang = "th" | "en";
 
 const en = {
+  lidTitle: "Record lid weights",
+  lidScope:
+    "One open–close cycle. This saves a check only. Set the empty tray separately before refilling.",
+  lidPrepare:
+    "Only start with empty trays and no active refill. Close the indicated lids fully and take your hands off the box.",
+  lidOpen:
+    "Open the indicated lids as you normally would to refill. Leave them open and release your hands.",
+  lidReturn: "Close the same lids until they click. Release your hands and keep the box still.",
+  lidClosedAction: "Record with lids closed",
+  lidOpenAction: "Record with lids open",
+  lidReturnAction: "Check after closing",
+  lidOffline: "Connect this box to MQTT to collect fresh readings.",
+  lidWait: "Keep still for two readings per slot (about 2–3 min).",
+  lidSeconds: "s",
+  lidStable: "Stable",
+  lidUnstable: "Changing",
+  lidNext: "Keep readings and continue",
+  lidRescan: "Repeat this step",
+  lidReview: "Review results",
+  lidPassed: "Passed",
+  lidSaved: "Saved",
+  lidColumns: "Closed → Open → Closed again. Δ compares closed readings",
+  lidPass: "Pass",
+  lidRecheck: "Check again",
+  lidRule:
+    "Each pair must differ by ≤ 0.033333 g and closed readings by ≤ 0.10 g. Failed slots keep their previous records.",
+  lidSaveError: "Could not save. Check your connection and try again.",
+  lidRetry: "Repeat for",
+  lidSave: "Save passing slots only",
+  lidPrevious: "Last saved check per slot",
+  lidDone: "Done",
   boxTestToday: "Test this compartment today",
   boxTestNotice: "Hardware test only. Medicine history and stock are not changed.",
   boxTestTime: "Test alarm time",
@@ -387,6 +418,35 @@ const en = {
 export type DictKey = keyof typeof en;
 
 const th: Record<DictKey, string> = {
+  lidTitle: "บันทึกน้ำหนักฝา",
+  lidScope: "เปิด–ปิดเพียงรอบเดียว บันทึกผลตรวจแยกจากค่าถาดว่าง ก่อนเติมยาให้ตั้งถาดว่างตามปกติ",
+  lidPrepare:
+    "เริ่มเมื่อถาดว่างและไม่มีรอบเติมยาที่กำลังทำอยู่ ปิดฝาช่องที่ระบุให้สนิทแล้วปล่อยมือ",
+  lidOpen: "เปิดฝาช่องที่ระบุตามปกติเหมือนตอนเติมยา เปิดค้างไว้แล้วปล่อยมือ",
+  lidReturn: "ปิดฝาช่องเดิมให้สนิทดังแก๊ก ปล่อยมือแล้ววางกล่องให้นิ่ง",
+  lidClosedAction: "บันทึกน้ำหนักพร้อมฝาปิด",
+  lidOpenAction: "บันทึกน้ำหนักเปิดฝา",
+  lidReturnAction: "ตรวจน้ำหนักหลังปิดกลับ",
+  lidOffline: "เชื่อมต่อ MQTT ของกล่องนี้เพื่อรับค่าน้ำหนักใหม่",
+  lidWait: "อย่าขยับกล่อง รอช่องละ 2 ค่า (ประมาณ 2–3 นาที)",
+  lidSeconds: "วินาที",
+  lidStable: "ค่านิ่ง",
+  lidUnstable: "ค่ายังเปลี่ยน",
+  lidNext: "ใช้ค่าชุดนี้และไปต่อ",
+  lidRescan: "วัดขั้นนี้ใหม่",
+  lidReview: "ดูผลรายช่อง",
+  lidPassed: "ผ่านเกณฑ์",
+  lidSaved: "บันทึกแล้ว",
+  lidColumns: "ปิด → เปิด → ปิดกลับ · Δ คือผลต่างตอนปิดทั้งสองครั้ง",
+  lidPass: "ผ่าน",
+  lidRecheck: "ตรวจซ้ำ",
+  lidRule:
+    "แต่ละคู่ต้องต่างกันไม่เกิน 0.033333 กรัม และค่าปิดทั้งสองครั้งต่างกันไม่เกิน 0.10 กรัม ช่องที่ไม่ผ่านจะเก็บผลเดิมไว้",
+  lidSaveError: "บันทึกไม่สำเร็จ ตรวจการเชื่อมต่อแล้วลองอีกครั้ง",
+  lidRetry: "วัดซ้ำช่อง",
+  lidSave: "บันทึกเฉพาะช่องที่ผ่าน",
+  lidPrevious: "ผลที่บันทึกล่าสุดรายช่อง",
+  lidDone: "เสร็จสิ้น",
   boxTestToday: "ทดสอบเครื่องวันนี้",
   boxTestNotice: "ทดสอบเครื่องเท่านั้น ไม่เพิ่มประวัติกินยาและไม่ตัดสต็อก",
   boxTestTime: "เวลาเตือนทดสอบ",

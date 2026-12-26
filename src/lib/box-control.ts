@@ -1,3 +1,4 @@
+import { savedLidCycle } from "./lid-weight";
 import { z } from "zod";
 import type { DeviceStatusPayload, Dose, DoseStatus } from "./medication";
 import { scheduleCompartment } from "./medication";
@@ -46,6 +47,7 @@ export const refillSchema = z.object({
   totalGrams: z.number().finite().optional(),
 });
 export const channelControlSchema = z.object({
+  lidCycle: savedLidCycle.optional(),
   refill: refillSchema.optional(),
   command: boxCommandSchema.optional(),
   acknowledgedId: z.string().uuid().optional(),

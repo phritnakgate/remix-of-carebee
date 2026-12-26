@@ -9,6 +9,7 @@ import { toast } from "sonner";
 import { ConnectionPill, LastSeen } from "@/components/hardware-status";
 import { EmptyState, PageHeader, SimBadge } from "@/components/med-ui";
 import { MqttSetup } from "@/components/mqtt-setup";
+import { LidWeightDialog } from "@/components/lid-weight-dialog";
 import { DeviceRefillDialog } from "@/components/device-refill-dialog";
 import { useMqttSession } from "@/lib/mqtt-session";
 import {
@@ -297,9 +298,12 @@ function DeviceCard({
 
       {isSim && <SimulatorControls device={device} status={status} />}
       {!isSim && <>
-        <Button variant="outline" className="mt-4" onClick={() => setRefillOpen(true)}>
-          {t("boxSetupRefill")}
-        </Button>
+        <div className="mt-4 flex flex-wrap gap-2">
+          <Button variant="outline" onClick={() => setRefillOpen(true)}>
+            {t("boxSetupRefill")}
+          </Button>
+          <LidWeightDialog device={device} onRefill={() => setRefillOpen(true)} />
+        </div>
         {refillOpen && <DeviceRefillDialog device={device} now={now} onClose={() => setRefillOpen(false)} />}
         <MqttSetup deviceId={device.id} ownerId={device.owner_id} />
       </>}

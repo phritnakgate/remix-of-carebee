@@ -1,3 +1,4 @@
+import { lidCycle, passes } from "./lid-weight";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
@@ -224,4 +225,37 @@ export const setBoxRefill = createServerFn({ method: "POST" })
       };
     });
     return { refillId };
+  });
+
+// A lid check records relative readings only. capture_empty changes the active
+// refill and must still run through setBoxRefill with its schedule checks.
+export const saveLidWeights = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .validator(
+    z.object({
+      deviceId: z.string().uuid(),
+      cycles: z.array(lidCycle.refine(passes)).min(1).max(6),
+    }),
+  )
+  .handler(async ({ data, context }) => {
+    const device = await context.supabase
+      .from("devices")
+      .select("id")
+      .eq("id", data.deviceId)
+      .eq("owner_id", context.userId)
+      .eq("mode", "real")
+      .maybeSingle();
+    if (device.error) throw device.error;
+    if (!device.data) throw new Error("BOX_NOT_ACCESSIBLE");
+    const { updateBoxControls } = await import("./box-control.server");
+    const savedAt = new Date().toISOString();
+    await updateBoxControls(data.deviceId, async (controls) => {
+      const next = { ...controls };
+      for (const cycle of data.cycles) {
+        const key = String(cycle.compartment);
+        next[key] = { ...controls[key], lidCycle: { ...cycle, savedAt } };
+      }
+      return next;
+    });
+    return { savedAt };
   });
