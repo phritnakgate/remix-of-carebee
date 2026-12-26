@@ -1,5 +1,10 @@
 import { expect, it } from "vitest";
-import { acknowledgeBoxCommand, pendingBoxCommands, type BoxCommand } from "./box-control";
+import {
+  blocksRefill,
+  acknowledgeBoxCommand,
+  pendingBoxCommands,
+  type BoxCommand,
+} from "./box-control";
 import type { DeviceStatusPayload } from "./medication";
 
 const command: BoxCommand = {
@@ -80,4 +85,12 @@ it("confirms only the acknowledged channel and date while leaving another channe
   before.box_control!["2"] = { command: { ...command, id: command.refillId!, compartment: 2 } };
   const after = acknowledgeBoxCommand(before, ack)!;
   expect(pendingBoxCommands(after).map((item) => item.compartment)).toEqual([2]);
+});
+
+it("expires captures but preserves future commands and real confirmations", () => {
+  expect(blocksRefill({ command }, "2026-12-11")).toBe(false);
+  expect(blocksRefill({ command }, "2026-12-09")).toBe(true);
+  const confirm = { ...command, type: "confirm_taken" as const };
+  expect(blocksRefill({ command: confirm }, "2026-12-11")).toBe(true);
+  expect(blocksRefill({ command: { ...confirm, testOnly: true } }, "2026-12-11")).toBe(false);
 });

@@ -2,7 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { rtcDb } from "./rtc-db";
-import { isMissedBoxRound, refillMedicineKey, type BoxCommand } from "./box-control";
+import { blocksRefill, isMissedBoxRound, refillMedicineKey, type BoxCommand } from "./box-control";
 
 const roundSchema = z.object({
   deviceId: z.string().uuid(),
@@ -106,8 +106,7 @@ export const setBoxRefill = createServerFn({ method: "POST" })
     await updateBoxControls(data.deviceId, async (controls) => {
       const key = String(data.compartment);
       const channel = controls[key] ?? {};
-      if (channel.command && channel.command.id !== channel.acknowledgedId && !channel.error)
-        throw new Error("BOX_COMMAND_PENDING");
+      if (blocksRefill(channel, today)) throw new Error("BOX_COMMAND_PENDING");
       const doses = await boxRound(data.deviceId, ownerId, data.compartment, data.date);
       if (!doses.length) throw new Error("BOX_NO_ROUND");
       const alreadyTaken = doses.every((dose) => dose.log);

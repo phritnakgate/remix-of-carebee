@@ -203,3 +203,37 @@ it("distinguishes a saved confirmation from acknowledgement by the actual box", 
   expect(screen.getByText("boxDeviceSyncPending")).toBeInTheDocument();
   expect(screen.queryByText("boxDeviceConfirmed")).not.toBeInTheDocument();
 });
+
+it("hides yesterday's ready test and releases an expired capture", () => {
+  mount(
+    {
+      ...device,
+      last_status: {
+        box_control: {
+          "1": {
+            refill: {
+              id: "00000000-0000-4000-8000-000000000002",
+              date: "2026-12-09",
+              stage: "ready",
+              testOnly: true,
+              testTime: "18:00",
+              tolerance: 0.1,
+              automatic: true,
+            },
+            command: {
+              id: "00000000-0000-4000-8000-000000000003",
+              sequence: 1,
+              type: "capture_loaded",
+              compartment: 1,
+              scheduledDate: "2026-12-09",
+            },
+          },
+        },
+      },
+    },
+    doses,
+    true,
+  );
+  expect(screen.queryByText(/refillReady/)).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "refillCaptureEmpty" })).toBeEnabled();
+});

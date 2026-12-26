@@ -4,8 +4,8 @@ import { useServerFn } from "@tanstack/react-start";
 import { Check, PackagePlus } from "lucide-react";
 import { toast } from "sonner";
 import type { Device, Dose } from "@/lib/medication";
-import { doseStatus, scheduleSlotLabel } from "@/lib/medication";
-import { boxControls, isMissedBoxRound, refillMedicineKey } from "@/lib/box-control";
+import { toDateKey, doseStatus, scheduleSlotLabel } from "@/lib/medication";
+import { blocksRefill, boxControls, isMissedBoxRound, refillMedicineKey } from "@/lib/box-control";
 import { confirmBoxRound, setBoxRefill } from "@/lib/box-control.functions";
 import { useI18n, type DictKey } from "@/lib/i18n";
 import { useMqttSession } from "@/lib/mqtt-session";
@@ -72,13 +72,15 @@ export function BoxRoundCard({
       status: dose.status === "partial" ? doseStatus(dose.scheduledAt, false, now) : dose.status,
     })),
   );
-  const canTest = allTaken || missed;
+  const today = toDateKey(now);
+  const canTest = date === today && (allTaken || missed);
   const [testSelected, setTestSelected] = useState(
     channel?.refill?.testOnly === true && channel.refill.date === date,
   );
   const testOnly = canTest && testSelected;
   const [testTime, setTestTime] = useState(() => {
-    if (channel?.refill?.testOnly && channel.refill.testTime) return channel.refill.testTime;
+    if (channel?.refill?.testOnly && channel.refill.date === today && channel.refill.testTime)
+      return channel.refill.testTime;
     const next = new Date(Date.now() + 3 * 60_000);
     return `${String(next.getHours()).padStart(2, "0")}:${String(next.getMinutes()).padStart(2, "0")}`;
   });
@@ -105,8 +107,7 @@ export function BoxRoundCard({
     currentRefill?.testOnly && currentRefill.date === date && currentRefill.stage === "ready";
   const testFinished = hardwareTest && currentRefill.testResult !== "waiting";
   const stopTest = hardwareTest && !testFinished;
-  const pending =
-    !!channel?.command && channel.command.id !== channel.acknowledgedId && !channel.error;
+  const pending = blocksRefill(channel, today);
   const confirmation =
     channel?.command?.type === "confirm_taken" &&
     !channel.command.testOnly &&
@@ -251,12 +252,12 @@ export function BoxRoundCard({
           )}
         </p>
       )}
-      {channel?.error && (
+      {channel?.error && (!channel.command || channel.command.scheduledDate >= today) && (
         <p role="alert" className="text-sm text-destructive">
           {t(deviceErrors[channel.error] ?? "boxDeviceActionFailed")}
         </p>
       )}
-      {currentRefill?.stage === "ready" && (
+      {currentRefill?.stage === "ready" && currentRefill.date >= today && (
         <p className="text-sm text-muted-foreground">
           {t("refillReady")} · {currentRefill.date} · {currentRefill.totalGrams?.toFixed(3)}{" "}
           {t("weightGrams")}

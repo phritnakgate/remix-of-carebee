@@ -52,6 +52,18 @@ export const channelControlSchema = z.object({
   error: z.string().max(160).optional(),
 });
 export type ChannelControl = z.infer<typeof channelControlSchema>;
+// Expired captures cannot be executed. Keep real manual confirmations
+// pending until acknowledged, even when the device reconnects tomorrow.
+export function blocksRefill(channel: ChannelControl | undefined, today: string) {
+  const cmd = channel?.command;
+  return (
+    !!cmd &&
+    !channel.error &&
+    cmd.id !== channel.acknowledgedId &&
+    (cmd.scheduledDate >= today || (cmd.type === "confirm_taken" && !cmd.testOnly))
+  );
+}
+
 export type BoxControls = Record<string, ChannelControl>;
 
 export function refillMedicineKey(
