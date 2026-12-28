@@ -221,9 +221,7 @@ void startBuzzerWindow(int index, const DateTime& now) {
   auto& scale = scaleState[index];
   scale.slideTest = SlideTest();
   // At alarm onset use a fresh full-tray window, never a stale or partial reading.
-  if (scale.testOnly) {
-    scale.slideTest.before = scale.refillLoadedGrams;
-  } else if (scale.refillDate == rtcDate(now) && scale.refillReady && scale.automaticPickup && scale.lastStable &&
+  if (scale.refillDate == rtcDate(now) && scale.refillReady && scale.automaticPickup && scale.lastStable &&
       millis() - scale.lastStable <= 3000 && targetScale != index &&
       scale.lastSpread <= fminf(scale.calibration.pickupGrams, scale.emptyTolerance) / 3.0f) {
     scale.slideTest.prime(millis(), scale.stableGrams, scale.refillLoadedGrams,
@@ -1458,12 +1456,10 @@ void pollHardware() {
       }
       slide = SlideTest();
     } else {
-      const float reference = scale.testOnly ? scale.baseline : slide.before;
-      const auto result = scale.testOnly
-          ? slide.observeRefill(scale.grams, scale.lastSpread, scale.baseline,
-                                scale.emptyGrams, threshold, scale.emptyTolerance, allowedSpread)
-          : slide.observe(now, scale.grams, scale.lastSpread, scale.baseline,
-                          scale.emptyGrams, threshold, scale.emptyTolerance, allowedSpread);
+      // Test and scheduled alarms share the same detector and pre-motion reference.
+      const float reference = slide.before;
+      const auto result = slide.observe(now, scale.grams, scale.lastSpread, scale.baseline,
+                                        scale.emptyGrams, threshold, scale.emptyTolerance, allowedSpread);
       if (RTC_SERIAL_LOG) {
         static const char* labels[] = {"WAIT","ARMED","MOTION","REVIEW","UNCHANGED","MATCH"};
         const float expected = scale.baseline - scale.emptyGrams;
@@ -1474,7 +1470,7 @@ void pollHardware() {
             scale.lastSpread, slide.diagnostic(),
             scale.grams - scale.emptyGrams, slide.nearEmpty,
             fabsf(reference - scale.grams - expected),
-            scale.testOnly ? NAN : SlideTest::allowedError(expected, reference, scale.baseline, scale.emptyTolerance),
+            !isfinite(reference) ? NAN : SlideTest::allowedError(expected, reference, scale.baseline, scale.emptyTolerance),
             slide.partial - scale.emptyGrams);
       }
       // Both paths retain the full-tray guard. reportReading separates test and intake.

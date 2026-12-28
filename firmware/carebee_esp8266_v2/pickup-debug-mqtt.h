@@ -54,9 +54,10 @@ static void servicePickupDebug() {
   number("expected", e.expected);
   number("drop", e.drop());
   number("error", e.error());
-  doc["algorithm"] = "refill_2_windows";
+  doc["algorithm"] = "slide";
   doc["stableWindows"] = e.stableWindows;
-  doc["maxError"] = nullptr;
+  number("maxError", isfinite(e.before) && isfinite(e.expected)
+      ? SlideTest::allowedError(e.expected, e.before, e.expected, e.tolerance) : NAN);
   number("spread", e.spread);
   number("limit", e.limit);
   number("minimumDrop", e.minimumDrop);

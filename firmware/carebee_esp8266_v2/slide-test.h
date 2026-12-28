@@ -46,31 +46,6 @@ struct SlideTest {
     return result;
   }
 
-  // Dec 15 detector for test rounds. Count consecutive complete windows
-  // against the saved refill even when the live pre-motion reading is absent.
-  Result observeRefill(float grams, float spread, float loaded, float empty,
-                       float threshold, float tolerance, float limit) {
-    before = loaded;
-    if (!isfinite(grams) || !isfinite(spread) || spread < 0 ||
-        !isfinite(loaded) || !isfinite(empty) || !(limit > 0) ||
-        !(threshold > 0 && tolerance > 0) || loaded - empty <= tolerance ||
-        loaded - empty < threshold) {
-      samples = 0;
-      reason = Invalid;
-      return Review;
-    }
-    if (spread > limit) reason = Spread;
-    else if (loaded - grams < threshold) reason = MinimumDrop;
-    else if (!completeTrayPickup(loaded, grams, empty, threshold, tolerance)) reason = EmptyBand;
-    else {
-      if (samples < 2) ++samples;
-      reason = samples == 2 ? None : Settling;
-      return samples == 2 ? Matched : Waiting;
-    }
-    samples = 0;
-    return Waiting;
-  }
-
   Result observe(uint32_t now, float grams, float spread, float loaded,
                  float empty, float threshold, float tolerance, float limit) {
     reason = None;
